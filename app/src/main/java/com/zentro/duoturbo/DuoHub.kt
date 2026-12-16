@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,7 +36,8 @@ private fun enter(c: Context, code: String, slot: String?, nick: String, wantTok
 @Composable
 fun MiniBtn(t: String, c: Color = Cyan, click: () -> Unit) {
     val s = RoundedCornerShape(12.dp)
-    Box(Modifier.clip(s).border(1.dp, c, s).background(c.copy(alpha = 0.12f)).clickable { click() }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+    Box(Modifier.clip(s).background(Brush.linearGradient(listOf(c.copy(alpha = 0.22f), c.copy(alpha = 0.08f))))
+        .border(1.dp, c.copy(alpha = 0.75f), s).clickable { click() }.padding(horizontal = 14.dp, vertical = 8.dp)) {
         Text(t, color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -56,6 +58,7 @@ fun DuoHub(ctx: Context) {
 
     if (problem != null) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ZHeader("DUO HUB", "Chat, rooms and rings with your duo")
             Glass(Crimson) { Title("DUO HUB · SETUP NEEDED", Crimson); Text(problem, color = Color.White, fontSize = 13.sp) }
             HubExtras(ctx)
         }
@@ -64,6 +67,7 @@ fun DuoHub(ctx: Context) {
 
     if (code.isBlank()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ZHeader("DUO HUB", "Chat, rooms and rings with your duo")
             Glass(Cyan) {
                 Seg(listOf("Secret Room", "Direct ID", "Open Lobby"), mode) { mode = it; Prefs.put(ctx, "mode", it) }
                 Spacer(Modifier.height(12.dp))
@@ -83,12 +87,12 @@ fun DuoHub(ctx: Context) {
                     1 -> {
                         Title("MY ZENTRO ID")
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                            Text(myZid, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                            GradientText(myZid, 30.sp, ZAuroraGradient, modifier = Modifier.weight(1f))
                             MiniBtn("COPY") {
                                 ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zentro ID", myZid)); toast("ID copied")
                             }
                         }
-                        Text("Permanent for this device. Share it with your friend; they enter yours, you enter theirs.", color = Color.LightGray, fontSize = 12.sp)
+                        Text("Permanent for this device. Share it with your friend; they enter yours, you enter theirs.", color = ZMuted, fontSize = 12.sp)
                         Spacer(Modifier.height(8.dp))
                         Field(friend, "Friend's ID, e.g. ZT-4821") { friend = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(7) }
                         Field(nick, "Nickname") { nick = it.take(20) }
@@ -108,7 +112,7 @@ fun DuoHub(ctx: Context) {
                     }
                     else -> {
                         Title("OPEN LOBBY")
-                        Text("A shared public room. Anyone can read and post, so don't share private info. Long-press a message to block someone.", color = Color.LightGray, fontSize = 12.sp)
+                        Text("A shared public room. Anyone can read and post, so don't share private info. Long-press a message to block someone.", color = ZMuted, fontSize = 12.sp)
                         Spacer(Modifier.height(8.dp))
                         Field(nick, "Nickname") { nick = it.take(20) }
                         Spacer(Modifier.height(8.dp))
@@ -171,7 +175,7 @@ fun BackendPanel(ctx: Context) {
             Field(db, "Database ID") { db = it; Prefs.put(ctx, "aw_db", it.trim()) }
             Field(col, "Collection ID") { col = it; Prefs.put(ctx, "aw_col", it.trim()) }
             Field(bk, "Storage Bucket ID") { bk = it; Prefs.put(ctx, "aw_bucket", it.trim()) }
-            Text("Rings and walkie voice need the app running with Appwrite (no push service).", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("Rings and walkie voice need the app running with Appwrite (no push service).", color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         }
         Spacer(Modifier.height(8.dp))
         Neon("TEST CONNECTION", Cyan, false) {
@@ -187,7 +191,7 @@ fun BlockedUsers(ctx: Context) {
     val list = Blocks.list(ctx)
     Glass(Crimson) {
         Title("BLOCKED USERS (${list.size})", Crimson)
-        if (list.isEmpty()) Text("Nobody blocked. Long-press a message or use the ⋮ menu in chat.", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        if (list.isEmpty()) Text("Nobody blocked. Long-press a message or use the ⋮ menu in chat.", color = ZMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         list.forEach { (z, n) ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 Text(if (n == z) z else "$n · $z", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))

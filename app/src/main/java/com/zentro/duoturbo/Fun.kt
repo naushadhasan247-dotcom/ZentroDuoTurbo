@@ -15,8 +15,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
@@ -35,10 +38,12 @@ fun Pulse(ctx: Context, code: String, partnerSlot: String) {
         onDispose { h.close() }
     }
     LaunchedEffect(held) { while (held) { be.sendPulse(code, mine); delay(be.pulseMs) } }
-    Box(Modifier.fillMaxWidth().padding(top = 8.dp).border(2.dp, Cyan, RoundedCornerShape(24.dp))
-        .background(Cyan.copy(alpha = if (held) 0.4f else 0.1f), RoundedCornerShape(24.dp))
+    val pulseShape = RoundedCornerShape(24.dp)
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp).clip(pulseShape)
+        .background(if (held) ZNeonGradient else SolidColor(ZPink.copy(alpha = 0.10f)))
+        .border(1.5.dp, ZNeonGradient, pulseShape)
         .pointerInput(code) { detectTapGestures(onPress = { held = true; try { tryAwaitRelease() } finally { held = false } }) }
-        .padding(12.dp), contentAlignment = Alignment.Center) { Text("💓 HOLD TO SEND PULSE", color = Cyan) }
+        .padding(12.dp), contentAlignment = Alignment.Center) { Text("💓 HOLD TO SEND PULSE", color = if (held) Color.White else ZPink, fontWeight = FontWeight.Bold) }
 }
 
 /** Tic-Tac-Toe and Rock-Paper-Scissors state lives in the message's "moves" child. */
@@ -64,8 +69,10 @@ fun Game(kind: String, starterIsMe: Boolean, me: String, moves: Map<String, Stri
     (0..2).forEach { r ->
         Row { (0..2).forEach { c ->
             val i = r * 3 + c
-            Box(Modifier.size(52.dp).padding(2.dp).background(Color(0x33FFFFFF)).clickable { if (win == null && turn == myMark && board[i] == "") move("c$i", me) },
-                contentAlignment = Alignment.Center) { Text(board[i], color = Color.White, fontSize = 24.sp) }
+            Box(Modifier.size(52.dp).padding(2.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x33FFFFFF))
+                .border(1.dp, if (board[i] == "X") ZPink else if (board[i] == "O") Cyan else Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                .clickable { if (win == null && turn == myMark && board[i] == "") move("c$i", me) },
+                contentAlignment = Alignment.Center) { Text(board[i], color = if (board[i] == "X") ZPink else Cyan, fontSize = 24.sp, fontWeight = FontWeight.Black) }
         } }
     }
 }

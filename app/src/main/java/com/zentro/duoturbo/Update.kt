@@ -309,8 +309,8 @@ fun UpdateHost() {
 
     Dialog(onDismissRequest = { if (!busy && !info.force) Updater.later(ctx) },
         properties = DialogProperties(dismissOnBackPress = !busy && !info.force, dismissOnClickOutside = false)) {
-        Column(Modifier.fillMaxWidth().shadow(24.dp, shape, ambientColor = Crimson, spotColor = Crimson)
-            .background(Obsidian, shape).border(1.5.dp, Crimson, shape).padding(20.dp)) {
+        Column(Modifier.fillMaxWidth().shadow(24.dp, shape, ambientColor = ZPink, spotColor = ZPink)
+            .background(ZSurfaceDeep, shape).border(1.5.dp, ZNeonGradient, shape).padding(20.dp)) {
             Text(if (st is UpState.Failed) "UPDATE PROBLEM" else "NEW UPDATE AVAILABLE", color = Crimson, fontSize = 13.sp,
                 fontWeight = FontWeight.Black, letterSpacing = 3.sp)
             Text("v${BuildConfig.VERSION_NAME}  →  v${info.versionName}", color = Cyan, fontSize = 24.sp, fontWeight = FontWeight.Black,
@@ -337,7 +337,7 @@ fun UpdateHost() {
                 is UpState.Downloading -> {
                     val f = if (st.total > 0) (st.done.toFloat() / st.total).coerceIn(0f, 1f) else 0f
                     LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().height(10.dp),
-                        color = Crimson, trackColor = Color(0x22FFFFFF))
+                        color = ZPink, trackColor = Color(0x22FFFFFF))
                     Text(if (st.total > 0) "${(f * 100).toInt()}%  ·  ${mb(st.done)} / ${mb(st.total)} MB" else "${mb(st.done)} MB",
                         color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
                     Neon("CANCEL", Cyan, false) { Updater.cancelDownload() }
@@ -373,6 +373,8 @@ fun AppSettings(ctx: Context) {
     var auto by remember { mutableStateOf(Prefs.bool(ctx, "upd_auto", true)) }
     var url by remember { mutableStateOf(Prefs.str(ctx, "upd_url")) }
     val last = Prefs.long(ctx, "upd_last", 0L)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    ZHeader("SETTINGS", "App version and updates")
     Glass(Cyan) {
         Title("APP UPDATE")
         Text("Installed: v${BuildConfig.VERSION_NAME}  (build ${BuildConfig.VERSION_CODE})", color = Color.White, fontSize = 14.sp,
@@ -394,5 +396,6 @@ fun AppSettings(ctx: Context) {
         Field(url, "Update source URL (optional override)") { url = it; Prefs.put(ctx, "upd_url", it) }
         Text("Default: ${BuildConfig.UPDATE_URL}\nGitHub Releases API (…/releases/latest) or a raw version.json. Must be https.",
             color = Color(0x88FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+    }
     }
 }

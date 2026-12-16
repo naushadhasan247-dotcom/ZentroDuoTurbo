@@ -29,8 +29,8 @@ class AlarmActivity : ComponentActivity() {
         setShowWhenLocked(true); setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, null)
-        window.statusBarColor = 0xFF0B0D17.toInt(); window.navigationBarColor = 0xFF0B0D17.toInt()
-        setContent { AlarmUi(onLaunch = { stop(true) }, onDismiss = { stop(false) }) }
+        window.statusBarColor = 0xFF03040B.toInt(); window.navigationBarColor = 0xFF03040B.toInt()
+        setContent { ZentroTheme { AlarmUi(onLaunch = { stop(true) }, onDismiss = { stop(false) }) } }
     }
 
     private fun stop(launch: Boolean) {
@@ -48,21 +48,27 @@ class AlarmActivity : ComponentActivity() {
 fun AlarmUi(onLaunch: () -> Unit, onDismiss: () -> Unit) {
     val t = rememberInfiniteTransition(label = "pulse")
     val r by t.animateFloat(0.4f, 1f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "r")
-    Column(Modifier.fillMaxSize().background(Obsidian).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawCircle(Crimson.copy(alpha = 1f - r), radius = size.minDimension / 2 * r, style = androidx.compose.ui.graphics.drawscope.Stroke(6f))
-                drawCircle(Cyan.copy(alpha = 0.5f * (1f - r)), radius = size.minDimension / 2 * (r * 0.7f))
-                drawCircle(Crimson, radius = 42f)
+    val r2 = (r + 0.5f) % 1f   // second ripple, half a cycle behind
+    Box(Modifier.fillMaxSize().background(Obsidian)) {
+        ZBackdrop()
+        Column(Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Box(Modifier.size(260.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawCircle(ZPink.copy(alpha = 1f - r), radius = size.minDimension / 2 * r, style = androidx.compose.ui.graphics.drawscope.Stroke(6f))
+                    drawCircle(ZOrange.copy(alpha = 1f - r2), radius = size.minDimension / 2 * r2, style = androidx.compose.ui.graphics.drawscope.Stroke(5f))
+                    drawCircle(ZViolet.copy(alpha = 0.45f * (1f - r)), radius = size.minDimension / 2 * (r * 0.7f))
+                }
+                ZBubble(96.dp, "🔔")
             }
+            Spacer(Modifier.height(24.dp))
+            GradientText("DYNAMIC DUO", 34.sp, ZNeonGradient, 3.sp)
+            Text("INVITING FOR FREE FIRE!", color = Color.White, fontSize = 22.sp,
+                fontWeight = FontWeight.Black, textAlign = TextAlign.Center, letterSpacing = 1.sp)
+            Spacer(Modifier.height(36.dp))
+            Neon("STOP & OPEN FREE FIRE", Cyan, true, click = onLaunch)
+            Spacer(Modifier.height(12.dp))
+            Neon("DISMISS", Crimson, false, click = onDismiss)
         }
-        Spacer(Modifier.height(24.dp))
-        Text("DYNAMIC DUO INVITING FOR FREE FIRE!", color = Color.White, fontSize = 26.sp,
-            fontWeight = FontWeight.Black, textAlign = TextAlign.Center, letterSpacing = 1.sp)
-        Spacer(Modifier.height(36.dp))
-        Neon("STOP & OPEN FREE FIRE", Cyan, true, click = onLaunch)
-        Spacer(Modifier.height(12.dp))
-        Neon("DISMISS", Crimson, false, click = onDismiss)
     }
 }

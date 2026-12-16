@@ -34,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -56,15 +57,15 @@ import kotlin.math.roundToInt
 enum class PerfMode(
     val label: String, val short: String, val color: Color, val argb: Int, val tagline: String, val bullets: List<String>,
 ) {
-    BALANCE("Balance", "BAL", Color(0xFF00F0FF), 0xFF00F0FF.toInt(), "battery & thermal stability", listOf(
+    BALANCE("Balance", "BAL", Color(0xFF39DFFF), 0xFF39DFFF.toInt(), "battery & thermal stability", listOf(
         "Light memory cleanup (GC + apps you haven't used in 30 min)",
         "Refresh rate 60/90 Hz",
         "Releases Do Not Disturb and brightness lock set by High/Ultra")),
-    HIGH("High", "HIGH", Color(0xFFFFA726), 0xFFFFA726.toInt(), "smooth everyday gaming", listOf(
+    HIGH("High", "HIGH", Color(0xFFFFA52F), 0xFFFFA52F.toInt(), "smooth everyday gaming", listOf(
         "Clears background apps (killBackgroundProcesses)",
         "Do Not Disturb ON (priority only)",
         "Locks the highest refresh rate up to 90/120 Hz")),
-    ULTRA("Ultra", "ULTRA", Color(0xFFFF2038), 0xFFFF2038.toInt(), "maximum lag reduction", listOf(
+    ULTRA("Ultra", "ULTRA", Color(0xFFFF35B8), 0xFFFF35B8.toInt(), "maximum lag reduction", listOf(
         "Deep RAM trim (GC + TRIM_MEMORY_COMPLETE) and background-app clear",
         "Brightness locked (no thermal auto-dimming)",
         "Game audio set to a clear 80% level",
@@ -258,8 +259,9 @@ fun PerfSwitcher(sel: PerfMode, pick: (PerfMode) -> Unit) {
     val h = LocalHapticFeedback.current
     val pulse by rememberInfiniteTransition(label = "glow").animateFloat(
         0.45f, 1f, infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "glowA")
-    val shape = RoundedCornerShape(12.dp)
-    Row(Modifier.fillMaxWidth().background(Color(0x14FFFFFF), RoundedCornerShape(16.dp)).padding(4.dp),
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().background(Color(0x66070A18), RoundedCornerShape(18.dp))
+        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp)).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         PerfMode.entries.forEach { m ->
             val on = m == sel
@@ -267,6 +269,7 @@ fun PerfSwitcher(sel: PerfMode, pick: (PerfMode) -> Unit) {
             Box(Modifier.weight(1f)
                 .then(if (on) Modifier.shadow(16.dp, shape, ambientColor = m.color, spotColor = m.color) else Modifier)
                 .background(bg, shape)
+                .then(if (on) Modifier.background(Brush.verticalGradient(0f to Color(0x55FFFFFF), 0.5f to Color.Transparent), shape) else Modifier)   // glossy bubble sheen
                 .border(if (on) 1.5.dp else 1.dp, m.color.copy(alpha = if (on) pulse else 0.35f), shape)
                 .clickable { h.performHapticFeedback(HapticFeedbackType.LongPress); pick(m) }
                 .padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
@@ -279,8 +282,8 @@ fun PerfSwitcher(sel: PerfMode, pick: (PerfMode) -> Unit) {
 
 @Composable
 fun PerfModeInfo(m: PerfMode) {
-    val s = RoundedCornerShape(14.dp)
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp).background(m.color.copy(alpha = 0.08f), s)
+    val s = RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp).background(Brush.linearGradient(listOf(m.color.copy(alpha = 0.16f), m.color.copy(alpha = 0.04f))), s)
         .border(1.dp, m.color.copy(alpha = 0.4f), s).padding(12.dp)) {
         Text("${m.label.uppercase()} MODE · ${m.tagline}", color = m.color, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         m.bullets.forEach { Text("• $it", color = Color(0xCCFFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp)) }
@@ -317,7 +320,7 @@ fun BoostDialog(mode: PerfMode, pkg: String, act: Activity?, onDone: (BoostRepor
     val shape = RoundedCornerShape(24.dp)
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
         Column(Modifier.fillMaxWidth().shadow(24.dp, shape, ambientColor = mode.color, spotColor = mode.color)
-            .background(Obsidian, shape).border(1.5.dp, mode.color, shape).padding(20.dp),
+            .background(ZSurfaceDeep, shape).border(1.5.dp, Brush.linearGradient(listOf(mode.color, ZViolet, ZBlue)), shape).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Text("${mode.label.uppercase()} MODE", color = mode.color, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
             Text(if (report == null) "DEEP BOOST & LAG FIX…" else "OPTIMIZED ✓", color = Color(0xCCFFFFFF), fontSize = 12.sp,

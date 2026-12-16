@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -251,9 +252,9 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Glass(Crimson) {
+        Glass(ZPink) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Title(title, Crimson) }
+                Box(Modifier.weight(1f)) { Title(title, ZPink) }
                 Box {
                     Text("⋮", color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable { menu = true }.padding(horizontal = 12.dp))
                     DropdownMenu(menu, { menu = false }) {
@@ -271,7 +272,7 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
             val d = dev
             if (d != null && !peerBlocked && mode != 2) Text(
                 "🔋 ${d.bat}% · ${d.ring} · " + (if (d.ff) "🎮 In Free Fire" else "Not in Free Fire") + " · " +
-                    SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(d.at)), color = Color.LightGray, fontSize = 12.sp)
+                    SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(d.at)), color = ZMuted, fontSize = 12.sp)
             if (mode != 2) ZSwitchRow("Vanish Mode", vanish) { be.setVanish(code, it) }
             if (mode != 2 && canSend) Neon("🔔 RING DUO LOUDLY", Crimson) {
                 if (System.currentTimeMillis() - lastRing < 30_000) toast("Wait 30 seconds between rings") else {
@@ -303,11 +304,11 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(Crimson.copy(alpha = 0.15f))
                         .clickable { blockZid?.let { Blocks.remove(ctx, it); toast("User unblocked") } }.padding(14.dp))
             } else {
-            Text("+ Gaming Card", color = Cyan, modifier = Modifier.padding(top = 8.dp).clickable { card = true })
+            Box(Modifier.padding(top = 8.dp)) { MiniBtn("+ Gaming Card", Cyan) { card = true } }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
                 Text("+ Play Mini-Game:", color = Color.White)
                 listOf("ttt" to "Tic-Tac-Toe", "rps" to "R·P·S").forEach { (g, label) ->
-                    Text(label, color = Cyan, modifier = Modifier.clickable { be.send(code, base("game") + mapOf("text" to g, "vanish" to false), ::toast); reply = "" })
+                    MiniBtn(label, Cyan) { be.send(code, base("game") + mapOf("text" to g, "vanish" to false), ::toast); reply = "" }
                 }
             }
             if (card) {
@@ -328,9 +329,9 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
             }
             if (reply.isNotBlank()) Text("↩ $reply   ✕", color = Cyan, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp).clickable { reply = "" })
             if (!recording) Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                Text("🖼 Gallery", color = Color.White, modifier = Modifier.clickable { Lock.picking = true; gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })
-                Text("📷 Camera", color = Color.White, modifier = Modifier.clickable { Lock.picking = true; runCatching { camera.launch(camUri) }.onFailure { toast("No camera app") } })
-                Text(if (once) "① View once: ON" else "① 1x", color = if (once) Crimson else Color.Gray, modifier = Modifier.clickable { once = !once })
+                MiniBtn("🖼 Gallery", ZWhite) { Lock.picking = true; gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                MiniBtn("📷 Camera", ZWhite) { Lock.picking = true; runCatching { camera.launch(camUri) }.onFailure { toast("No camera app") } }
+                MiniBtn(if (once) "① View once: ON" else "① 1x", if (once) Crimson else ZMuted) { once = !once }
             }
             if (!recording) Seg(VOICE_FX, fx) { fx = it; Prefs.put(ctx, "fx", it) }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -341,8 +342,8 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
                 }
                 if (draft.isNotBlank() && !recording) {
                     Text("🙈", fontSize = 24.sp, modifier = Modifier.clickable { send(draft.trim(), true); draft = "" }.padding(8.dp))
-                    Text("➤", color = Cyan, fontSize = 28.sp, modifier = Modifier.clickable { send(draft.trim()); draft = "" }.padding(12.dp)) }
-                else Text("🎤", fontSize = if (recording) 38.sp else 26.sp, modifier = Modifier.pointerInput(code) {
+                    Text("➤", color = Color.White, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).background(ZNeonGradient).clickable { send(draft.trim()); draft = "" }.padding(12.dp)) }
+                else Text("🎤", fontSize = if (recording) 38.sp else 26.sp, modifier = Modifier.clip(CircleShape).background(if (recording) SolidColor(Crimson) else ZNeonGradient).pointerInput(code) {
                     awaitEachGesture {
                         val down = awaitFirstDown(); down.consume()
                         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -379,9 +380,13 @@ private fun Bubble(ctx: Context, m: DuoMsg, mine: Boolean, autoTr: Boolean, zoom
         detectHorizontalDragGestures(onDragEnd = { if (drag > 60.dp.toPx()) reply(); drag = 0f }, onDragCancel = { drag = 0f }) { _, d ->
             drag = (drag + d).coerceIn(0f, 90.dp.toPx()) }
     }, contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        Column(Modifier.widthIn(max = 260.dp).clip(RoundedCornerShape(14.dp)).background((if (mine) Cyan else Crimson).copy(alpha = 0.18f))
+        val bubbleShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = if (mine) 4.dp else 18.dp, bottomStart = if (mine) 18.dp else 4.dp)
+        val bubbleBg = if (mine) Brush.linearGradient(listOf(ZOrange.copy(alpha = 0.30f), ZPink.copy(alpha = 0.30f), ZViolet.copy(alpha = 0.36f)))
+            else Brush.linearGradient(listOf(ZBlue.copy(alpha = 0.36f), Cyan.copy(alpha = 0.14f)))
+        Column(Modifier.widthIn(max = 260.dp).clip(bubbleShape).background(bubbleBg)
+            .border(1.dp, (if (mine) ZPink else Cyan).copy(alpha = 0.35f), bubbleShape)
             .combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(10.dp)) {
-            if (m.reply.isNotBlank()) Text("┃ ${m.reply}", color = Color.LightGray, fontSize = 11.sp, maxLines = 2)
+            if (m.reply.isNotBlank()) Text("┃ ${m.reply}", color = ZMuted, fontSize = 11.sp, maxLines = 2)
             when (m.type) {
                 "photo" -> if (m.once) {
                     val scope = rememberCoroutineScope()
@@ -419,7 +424,7 @@ private fun Bubble(ctx: Context, m: DuoMsg, mine: Boolean, autoTr: Boolean, zoom
                 }
             }
             val time = if (m.at > 0) SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(m.at)) else ""
-            Text(time + if (!mine) "" else if (m.seen) "  ✓✓ Seen" else "  ✓ Sent", color = if (m.seen && mine) Cyan else Color.Gray, fontSize = 10.sp)
+            Text(time + if (!mine) "" else if (m.seen) "  ✓✓ Seen" else "  ✓ Sent", color = if (m.seen && mine) Cyan else ZMuted, fontSize = 10.sp)
             if (m.reacts.isNotBlank()) Text(m.reacts, fontSize = 14.sp)
         }
         DropdownMenu(menu, { menu = false }) {
@@ -465,7 +470,7 @@ private fun Voice(ctx: Context, m: DuoMsg) {
             val w = size.width / bars.size.coerceAtLeast(1)
             bars.forEachIndexed { i, v ->
                 val h = size.height * (v / 20f).coerceAtLeast(0.12f)
-                drawRect(if (i < progress * bars.size) Cyan else Color.Gray, androidx.compose.ui.geometry.Offset(i * w, (size.height - h) / 2),
+                drawRect(if (i < progress * bars.size) Cyan else ZMuted, androidx.compose.ui.geometry.Offset(i * w, (size.height - h) / 2),
                     androidx.compose.ui.geometry.Size(w * 0.6f, h))
             }
         }

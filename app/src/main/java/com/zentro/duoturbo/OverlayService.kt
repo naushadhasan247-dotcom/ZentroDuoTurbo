@@ -2,6 +2,7 @@ package com.zentro.duoturbo
 
 import android.app.*
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -50,7 +51,7 @@ class OverlayService : Service() {
     private var panelView: LinearLayout? = null
     private var chatView: LinearLayout? = null
     private var sideRight = false
-    private var handleColor = Color.parseColor("#00F0FF")
+    private var handleColor = Color.parseColor("#39DFFF")
     private val autoClose = Runnable { closePanel() }
 
     private val tick = object : Runnable {
@@ -59,7 +60,7 @@ class OverlayService : Service() {
             val hz = PerfEngine.currentHz(this@OverlayService)
             hzTv?.text = "$hz Hz"
             // amber when the display runs below the Hz this mode asked for (the system is holding it back)
-            hzTv?.setTextColor(if (cur != PerfMode.BALANCE && targetHz > 0 && hz < targetHz - 5) Color.parseColor("#FFA726") else Color.parseColor("#00F0FF"))
+            hzTv?.setTextColor(if (cur != PerfMode.BALANCE && targetHz > 0 && hz < targetHz - 5) Color.parseColor("#FFA52F") else Color.parseColor("#39DFFF"))
             val t = Booster.batteryTemp(this@OverlayService)
             tempTv?.text = "%.1f°C %s".format(t, Booster.thermal(this@OverlayService))
             guard(t)
@@ -83,13 +84,15 @@ class OverlayService : Service() {
     private fun chip(t: String, color: Int, click: (TextView) -> Unit) = TextView(this).apply {
         text = t; setTextColor(color); textSize = 12f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
         setPadding(dp(10), dp(8), dp(10), dp(8)); setOnClickListener { click(this) }
+        background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#22FFFFFF")) }
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) }
     }
 
     private fun styleMode(tv: TextView, m: PerfMode, on: Boolean) {
         tv.background = GradientDrawable().apply {
-            cornerRadius = dp(8).toFloat(); setColor(if (on) m.argb else Color.TRANSPARENT); setStroke(dp(1), m.argb)
+            cornerRadius = dp(10).toFloat(); setColor(if (on) m.argb else Color.TRANSPARENT); setStroke(dp(1), m.argb)
         }
-        tv.setTextColor(if (on) Color.parseColor("#0B0D17") else m.argb)
+        tv.setTextColor(if (on) Color.parseColor("#03040B") else m.argb)
     }
 
     private fun showMode(m: PerfMode) {
@@ -232,7 +235,7 @@ class OverlayService : Service() {
     }
 
     private fun build() {
-        val cyan = Color.parseColor("#00F0FF"); val red = Color.parseColor("#FF0055")
+        val cyan = Color.parseColor("#39DFFF"); val red = Color.parseColor("#FF426E")
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         hzTv = chip("-- Hz", cyan) {}; tempTv = chip("--°C", red) {}
         body.addView(hzTv); body.addView(tempTv)
@@ -260,7 +263,9 @@ class OverlayService : Service() {
         body.addView(chip("DND OFF", Color.WHITE) { v -> dndOn = !dndOn; if (Booster.dnd(this, dndOn)) v.text = if (dndOn) "DND ON" else "DND OFF" })
         body.addView(chip("⇄ SIDE", Color.WHITE) { switchSide() })
         body.addView(SeekBar(this).apply {
-            max = 100; progress = 70; layoutParams = LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT)
+            max = 100; progress = 70
+            thumbTintList = ColorStateList.valueOf(Color.parseColor("#FF35B8")); progressTintList = ColorStateList.valueOf(Color.parseColor("#FF35B8"))
+            layoutParams = LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { if (u) Booster.brightness(this@OverlayService, p / 100f, false) }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
@@ -269,13 +274,17 @@ class OverlayService : Service() {
         })
         val r = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Color.parseColor("#CC0B0D17")); cornerRadius = dp(16).toFloat(); setStroke(dp(1), cyan); frame = this }
+            background = GradientDrawable().apply {   // neon-glass panel; the stroke colour follows the active mode (see showMode)
+                orientation = GradientDrawable.Orientation.TL_BR
+                colors = intArrayOf(Color.parseColor("#EE26366D"), Color.parseColor("#EE141A3C"), Color.parseColor("#EE070A18"))
+                cornerRadius = dp(20).toFloat(); setStroke(dp(1), cyan); frame = this
+            }
             addView(chip("⚡ ✕", cyan) { closePanel() })
             addView(body)
         }
         val chat = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#E60B0D17")); layoutParams = LinearLayout.LayoutParams(dp(200), -2)
+            setBackgroundColor(Color.parseColor("#E6070A18")); layoutParams = LinearLayout.LayoutParams(dp(200), -2)
         }
         val log = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f; maxLines = 9; setPadding(dp(8), dp(8), dp(8), dp(8)) }
         chat.addView(log)
