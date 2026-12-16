@@ -86,15 +86,15 @@ fun DuoSettings(ctx: Context) {
     }
     Glass(Cyan) {
         Neon(if (open) "HIDE DUO SETTINGS" else "DUO SETTINGS", Cyan, false) { open = !open }
-        RuleSwitch("Play Incoming Voice Notes Loudly on Alarm Speaker", walkie) { walkie = it; Prefs.put(ctx, "walkie", it) }
+        ZSwitchRow("Play Incoming Voice Notes Loudly on Alarm Speaker", walkie) { walkie = it; Prefs.put(ctx, "walkie", it) }
         if (open) {
             Spacer(Modifier.height(8.dp))
             HubExtras(ctx)
             Spacer(Modifier.height(8.dp))
             var shake by remember { mutableStateOf(Prefs.bool(ctx, "shake", false)) }
-            RuleSwitch("Shake Phone to Instantly Lock & Switch to Calculator/Turbo", shake) { shake = it; Prefs.put(ctx, "shake", it) }
+            ZSwitchRow("Shake Phone to Instantly Lock & Switch to Calculator/Turbo", shake) { shake = it; Prefs.put(ctx, "shake", it) }
             var stealth by remember { mutableStateOf(Prefs.bool(ctx, "stealth", false)) }
-            RuleSwitch("Stealth Calculator Lock (type PIN then =)", stealth && hasPin) {
+            ZSwitchRow("Stealth Calculator Lock (type PIN then =)", stealth && hasPin) {
                 if (!hasPin) Toast.makeText(ctx, "Save a PIN first", Toast.LENGTH_SHORT).show()
                 else { stealth = it; Lock.calcOpen = true; Prefs.put(ctx, "stealth", it) }
             }
