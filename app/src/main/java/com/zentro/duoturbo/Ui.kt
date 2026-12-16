@@ -318,3 +318,40 @@ fun StatSquareCard(
         }
     }
 }
+@Composable
+fun ZSwitchRow(label: String, v: Boolean, on: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = ZWhite, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(
+            checked = v,
+            onCheckedChange = on,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = ZWhite,
+                checkedTrackColor = ZPink,
+                uncheckedThumbColor = ZMuted,
+                uncheckedTrackColor = ZSurfaceDeep
+            )
+        )
+    }
+}
+
+@Composable
+fun Tile(label: String, value: String, color: Color = Cyan, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(ZSurfaceDeep.copy(alpha = 0.7f))
+            .border(1.dp, color.copy(alpha = 0.4f), shape)
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(value, color = color, fontSize = 16.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = ZMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
