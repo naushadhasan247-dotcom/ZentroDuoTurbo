@@ -11,6 +11,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Auto-Fix Kotlin Build Issues
+        run: |
+          python3 -c '
+          import pathlib
+
+          p1 = pathlib.Path("app/src/main/java/com/zentro/duoturbo/AlarmActivity.kt")
+          if p1.exists():
+              t1 = p1.read_text()
+              if "import androidx.compose.runtime.getValue" not in t1:
+                  t1 = t1.replace("package com.zentro.duoturbo\n", "package com.zentro.duoturbo\nimport androidx.compose.runtime.getValue\n", 1)
+                  p1.write_text(t1)
+
+          p2 = pathlib.Path("app/src/main/java/com/zentro/duoturbo/AppwriteDuoBackend.kt")
+          if p2.exists():
+              lines2 = p2.read_text().splitlines()
+              if len(lines2) >= 57 and ".toList()" not in lines2[56]:
+                  lines2[56] = lines2[56].rstrip()
+                  if lines2[56].endswith(","):
+                      lines2[56] = lines2[56][:-1] + ".toList(),"
+                  elif lines2[56].endswith(")"):
+                      lines2[56] = lines2[56][:-1] + ".toList())"
+                  else:
+                      lines2[56] = lines2[56] + ".toList()"
+              p2.write_text("\n".join(lines2) + "\n")
+
+          p3 = pathlib.Path("app/src/main/java/com/zentro/duoturbo/MainActivity.kt")
+          if p3.exists():
+              t3 = p3.read_text()
+              t3 = "@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)\n" + t3
+              p3.write_text(t3)
+          '
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
