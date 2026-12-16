@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.telephony.SmsManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -123,7 +124,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class NavTab(val label: String) {
-    HOME("Home"), CHAT("Chat"), ROOMS("Rooms"), PROFILE("Profile"), SETTINGS("Settings")
+    HOME("Boost"), CHAT("Chat"), ROOMS("Rooms"), PROFILE("Profile"), SETTINGS("Settings"), FEED("Feed")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -131,12 +132,53 @@ private enum class NavTab(val label: String) {
 fun App(act: ComponentActivity) {
     val ctx: Context = act
     var tick by remember { mutableIntStateOf(0) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(5) }
     var settingsSub by rememberSaveable { mutableIntStateOf(0) }
     var roomCode by remember(Bk.rev) { mutableStateOf(Prefs.str(ctx, "room")) }
 
-    LaunchedEffect(Lock.panic) { if (Lock.panic > 0) tab = 0 }
-    LaunchedEffect(Lock.openDuo) { if (Lock.openDuo > 0) tab = 1 }
+    // ---- Navigation back stack: tab numbers, oldest first, saved across rotation ("5,1,2") ----
+    var navStack by rememberSaveable { mutableStateOf("") }
+    var lastBack by remember { mutableLongStateOf(0L) }
+    fun stackList(): List<Int> = navStack.split(",").mapNotNull { it.toIntOrNull() }
+    /** Open a tab and remember where we came from, so Back returns there. */
+    fun go(t: Int) {
+        if (t == tab) return
+        navStack = (stackList().filter { it != t && it != tab } + tab).takeLast(20).joinToString(",")
+        tab = t
+    }
+
+    // Back button / back gesture: never closes the app straight away.
+    //   1. inside a Settings sub-page -> back to the Settings list
+    //   2. otherwise -> previous screen from the stack
+    //   3. stack empty but not on Feed -> Feed (home)
+    //   4. on Feed with empty stack -> "Press back again to exit", second press within 2s closes
+    // Disabled while the stealth calculator is covering the app so nothing hidden is revealed.
+    BackHandler(enabled = !(stealthOn(ctx) && !Lock.calcOpen)) {
+        val st = stackList()
+        if (tab == 4 && settingsSub != 0) {
+            settingsSub = 0
+        } else if (st.isNotEmpty()) {
+            val prev = st.last()
+            navStack = st.dropLast(1).joinToString(",")
+            tab = prev
+            if (prev != 4) settingsSub = 0
+        } else if (tab != 5) {
+            tab = 5
+            settingsSub = 0
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBack < 2000L) {
+                act.finish()
+            } else {
+                lastBack = now
+                Toast.makeText(ctx, "Press back again to exit", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Panic (shake lock) returns to the Feed and forgets the history so Back can't reopen the chat.
+    LaunchedEffect(Lock.panic) { if (Lock.panic > 0) { navStack = ""; settingsSub = 0; tab = 5 } }
+    LaunchedEffect(Lock.openDuo) { if (Lock.openDuo > 0) go(1) }
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
@@ -167,22 +209,23 @@ fun App(act: ComponentActivity) {
                         total = reqs.size,
                         tick = tick,
                         onTick = { tick++ },
-                        openReadiness = { settingsSub = 2; tab = 4 },
-                        onNavigate = { tab = it }
+                        openReadiness = { settingsSub = 2; go(4) },
+                        onNavigate = { go(it) }
                     )
                     1 -> ChatScreen(
                         ctx = ctx,
                         roomCode = roomCode,
                         onRoomChange = { roomCode = it },
-                        onGoRooms = { tab = 2 }
+                        onGoRooms = { go(2) }
                     )
                     2 -> RoomsScreen(
                         ctx = ctx,
                         activeRoom = roomCode,
-                        onJoined = { c -> roomCode = c; tab = 1 },
+                        onJoined = { c -> roomCode = c; go(1) },
                         onLeft = { roomCode = "" }
                     )
                     3 -> ProfileScreen(ctx)
+                    5 -> FeedScreen(ctx, onOpenChat = { go(1) }, onOpenBoost = { go(0) })
                     else -> SettingsScreen(
                         act = act,
                         sub = settingsSub,
@@ -199,7 +242,7 @@ fun App(act: ComponentActivity) {
             }
             if (!imeUp) {
                 BottomNav(tab) {
-                    tab = it
+                    go(it)
                     if (it != 4) settingsSub = 0
                     Lock.unlocked = false
                 }
@@ -678,34 +721,42 @@ private fun ProfileMetric(value: String, label: String) {
 @Composable
 private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
     val h = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val shape = RoundedCornerShape(30.dp)
+    val shape = RoundedCornerShape(28.dp)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
-            .shadow(16.dp, shape, ambientColor = ZBlue, spotColor = ZBlue)
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            .shadow(18.dp, shape, ambientColor = ZViolet, spotColor = ZPink)
             .clip(shape)
-            .background(ZGlassGradient)
+            .background(Color(0xF0070A18))
             .border(1.dp, ZAuroraGradient, shape)
-            .padding(6.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NavTab.entries.forEachIndexed { i, t ->
+        // Feed, Chat, Rooms, Profile, Settings. (Boost dashboard is the lightning icon on the Feed.)
+        listOf(5, 1, 2, 3, 4).forEach { i ->
+            val t = NavTab.entries[i]
             val on = selected == i
+            val sc by animateFloatAsState(if (on) 1.15f else 1f, spring(dampingRatio = 0.55f), label = "navScale")
             val tint = if (on) Color.White else ZMuted
             Column(
                 Modifier.weight(1f)
-                    .then(if (on) Modifier.shadow(10.dp, RoundedCornerShape(22.dp), ambientColor = ZPink, spotColor = ZOrange) else Modifier)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(if (on) Brush.linearGradient(listOf(ZOrange, ZPink)) else androidx.compose.ui.graphics.SolidColor(Color.Transparent))
+                    .clip(RoundedCornerShape(20.dp))
                     .clickable {
                         h.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         onSelect(i)
                     }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Canvas(Modifier.size(22.dp)) { drawNavIcon(i, tint) }
-                Spacer(Modifier.height(3.dp))
-                Text(t.label, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
+                Box(
+                    Modifier.size(width = 48.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(if (on) Brush.linearGradient(listOf(ZOrange, ZPink, ZViolet)) else androidx.compose.ui.graphics.SolidColor(Color.Transparent)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.size(20.dp).graphicsLayer { scaleX = sc; scaleY = sc }) { drawNavIcon(i, tint) }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(t.label, color = if (on) ZWhite else ZMuted, fontSize = 10.sp, fontWeight = if (on) FontWeight.Black else FontWeight.Medium, maxLines = 1)
             }
         }
     }
@@ -746,6 +797,16 @@ private fun DrawScope.drawNavIcon(i: Int, c: Color) {
         3 -> {
             drawCircle(c, w * .19f, Offset(w * .5f, hh * .30f))
             drawArc(c, 180f, 180f, true, Offset(w * .16f, hh * .48f), Size(w * .68f, hh * .48f))
+        }
+        5 -> {
+            drawRoundRect(
+                c,
+                topLeft = Offset(w * 0.1f, hh * 0.1f),
+                size = Size(w * 0.8f, hh * 0.8f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.22f, w * 0.22f),
+                style = Stroke(w * 0.12f)
+            )
+            drawCircle(c, w * 0.16f, Offset(w * 0.5f, hh * 0.5f), style = Stroke(w * 0.1f))
         }
         else -> {
             val ctr = Offset(w / 2f, hh / 2f)

@@ -126,6 +126,7 @@ fun SettingsScreen(
 
                 SettingsNavRow("👤  Profile", "Nickname, Zentro ID & Blocked Users", ZPink) { onSub(1) }
                 SettingsNavRow("⚡  Readiness & Triggers", "Permissions, Alarm Engine & Game Zone", Cyan) { onSub(2) }
+                SettingsNavRow("🎛  Feed & Display", "Likes, stories, haptics & demo content", ZPink) { onSub(5) }
                 SettingsNavRow("🛡  Advanced", "Performance Mode, Privacy Lock, Backend & Updates", ZViolet) { onSub(3) }
                 SettingsNavRow("ℹ  About", "Version v${BuildConfig.VERSION_NAME}, Update Check & Share", ZGold) { onSub(4) }
             }
@@ -220,6 +221,36 @@ fun SettingsScreen(
                 BackendPanel(ctx)
             }
 
+            5 -> {
+                SettingsBackHeader("Feed & Display", "Everything here changes the Feed right away") { onSub(0) }
+                Glass(ZPink) {
+                    Title("LIKES & TAPS", ZPink)
+                    Spacer(Modifier.height(6.dp))
+                    FxSwitch(ctx, "Double-tap photo to like", "fx_dbltap", true)
+                    FxSwitch(ctx, "Vibrate when I like a post", "fx_haptic", true)
+                    FxSwitch(ctx, "Hide like counts", "fx_hidelikes", false)
+                    FxSwitch(ctx, "Ask before deleting a post", "fx_confirm_del", true)
+                }
+                Glass(Cyan) {
+                    Title("STORIES")
+                    Spacer(Modifier.height(6.dp))
+                    FxSwitch(ctx, "Auto-advance stories", "fx_story_auto", true)
+                    var secs by remember { mutableIntStateOf(Prefs.int(ctx, "fx_story_secs", 1)) }
+                    Text("Seconds per story", color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp))
+                    Seg(listOf("3 SEC", "5 SEC", "8 SEC"), secs) { secs = it; Prefs.put(ctx, "fx_story_secs", it) }
+                }
+                Glass(ZGold) {
+                    Title("CONTENT", ZGold)
+                    Spacer(Modifier.height(6.dp))
+                    FxSwitch(ctx, "Show demo posts & stories", "fx_demo", true)
+                    Spacer(Modifier.height(10.dp))
+                    Neon("ERASE MY POSTS & STORIES", Crimson, false) {
+                        feedEraseMine(ctx)
+                        Toast.makeText(ctx, "Your posts and stories were erased", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
             else -> {
                 SettingsBackHeader("About", "App version & diagnostics") { onSub(0) }
                 Glass(ZGold) {
@@ -261,4 +292,10 @@ private fun SettingsBackHeader(title: String, sub: String, onBack: () -> Unit) {
             Text(sub, color = ZMuted, fontSize = 11.sp)
         }
     }
+}
+
+@Composable
+private fun FxSwitch(ctx: Context, label: String, key: String, def: Boolean) {
+    var v by remember { mutableStateOf(Prefs.bool(ctx, key, def)) }
+    ZSwitchRow(label, v) { v = it; Prefs.put(ctx, key, it) }
 }
