@@ -1,0 +1,12 @@
+{
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "apkUrl": "https://github.com/YOUR_GITHUB_USER/ZentroDuoTurbo/releases/download/v1.2.0/app-release.apk",
+  "changelog": [
+    "New Balance / High / Ultra performance engine",
+    "Thermal & FPS guard in the in-game sidebar"
+  ],
+  "sha256": "optional 64-hex-char SHA-256 of the APK",
+  "sizeBytes": 31457280,
+  "mandatory": false
+}

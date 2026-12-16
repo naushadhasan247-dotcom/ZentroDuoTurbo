@@ -1,0 +1,113 @@
+{
+ "rules": {
+  "rooms": {
+   "$code": {
+    "members": {
+     ".read": "auth != null",
+     "$slot": {
+      ".write": "auth != null && ($slot === 'a' || $slot === 'b') && (!data.exists() || data.child('uid').val() === auth.uid)",
+      ".validate": "newData.child('uid').val() === auth.uid"
+     }
+    },
+    "msgs": {
+     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+     "$id": {
+      ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && ((!data.exists() && newData.child('from').val() === auth.uid) || (!newData.exists() && data.child('from').val() === auth.uid)) || ((root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !newData.exists() && data.child('vanish').val() === true) || ((root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !newData.exists() && data.child('once').val() === true && data.child('from').val() !== auth.uid)",
+      "seen": {
+       ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && data.parent().exists() && data.parent().child('from').val() !== auth.uid"
+      },
+      "react": {
+       "$uid": {
+        ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && $uid === auth.uid && data.parent().parent().exists()"
+       }
+      },
+      "moves": {
+       "$k": {
+        ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !data.exists() && data.parent().parent().child('type').val() === 'game'"
+       }
+      }
+     }
+    },
+    "rings": {
+     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+     "$id": {
+      ".write": "!data.exists() && (root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+      ".validate": "newData.child('from').val() === auth.uid"
+     }
+    },
+    "vanish": {
+     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+     ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)"
+    },
+    "device": {
+     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+     "$slot": {
+      ".write": "auth != null && root.child('rooms/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+     }
+    },
+    "pulse": {
+     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+     "$slot": {
+      ".write": "auth != null && root.child('rooms/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+     }
+    }
+   }
+  },
+  "open": {
+   "$code": {
+    ".read": "auth != null",
+    "members": {
+     "$slot": {
+      ".write": "auth != null && (!data.exists() || data.child('uid').val() === auth.uid)",
+      ".validate": "newData.child('uid').val() === auth.uid"
+     }
+    },
+    "msgs": {
+     "$id": {
+      ".write": "auth != null && ((!data.exists() && newData.child('from').val() === auth.uid) || (!newData.exists() && (data.child('from').val() === auth.uid || data.child('vanish').val() === true || data.child('once').val() === true)))",
+      "seen": {
+       ".write": "auth != null && data.parent().exists() && data.parent().child('from').val() !== auth.uid"
+      },
+      "react": {
+       "$uid": {
+        ".write": "auth != null && $uid === auth.uid && data.parent().parent().exists()"
+       }
+      },
+      "moves": {
+       "$k": {
+        ".write": "auth != null && !data.exists() && data.parent().parent().child('type').val() === 'game'"
+       }
+      }
+     }
+    },
+    "rings": {
+     "$id": {
+      ".write": "auth != null && !data.exists()",
+      ".validate": "newData.child('from').val() === auth.uid"
+     }
+    },
+    "vanish": {
+     ".write": "auth != null"
+    },
+    "device": {
+     "$slot": {
+      ".write": "auth != null && root.child('open/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+     }
+    },
+    "pulse": {
+     "$slot": {
+      ".write": "auth != null && root.child('open/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+     }
+    }
+   }
+  },
+  "blocks": {
+   "$zid": {
+    ".read": "auth != null",
+    "$target": {
+     ".write": "auth != null"
+    }
+   }
+  }
+ }
+}

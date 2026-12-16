@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Used by the FileProvider "${applicationId}.files". -->
+<paths>
+    <!-- Existing: camera photo + voice notes in cacheDir (Duo Hub chat). -->
+    <cache-path name="cache" path="." />
+    <!-- OTA updater: APK is downloaded to cacheDir/updates/ and handed to the package installer from here. -->
+    <cache-path name="updates" path="updates/" />
+    <!-- Optional: app-specific Downloads folder (getExternalFilesDir(DIRECTORY_DOWNLOADS)). -->
+    <external-files-path name="downloads" path="Download/" />
+</paths>
