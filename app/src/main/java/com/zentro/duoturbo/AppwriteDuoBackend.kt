@@ -54,7 +54,7 @@ class AppwriteDuoBackend(private val app: Context, private val cfg: AwCfg) : Duo
     /** Subscribe to every change in the collection; returns a function that stops listening. */
     private fun subscribe(f: (payload: Map<*, *>, events: List<String>) -> Unit): () -> Unit {
         val s = realtime.subscribe("databases.${cfg.db}.collections.${cfg.col}.documents") { ev ->
-            (ev.payload as? Map<*, *>)?.let { f(it, ev.events) }
+            (ev.payload as? Map<*, *>)?.let { f(it, ArrayList<String>(ev.events)) }
         }
         return { runCatching { s.close() } }
     }
@@ -77,7 +77,7 @@ class AppwriteDuoBackend(private val app: Context, private val cfg: AwCfg) : Duo
         try { dbs.getDocument(cfg.db, cfg.col, docId).data } catch (e: AppwriteException) { if (e.code == 404) null else throw e }
 
     private suspend fun list(vararg q: String): List<Pair<String, Map<String, Any>>> =
-        dbs.listDocuments(cfg.db, cfg.col, q.toList()).documents.map { it.id to it.data }
+        dbs.listDocuments(cfg.db, cfg.col, listOf(*q)).documents.map { it.id to it.data }
 
     private fun Map<String, Any>.s(k: String) = this[k]?.toString() ?: ""
     private fun Map<String, Any>.n(k: String) = (this[k] as? Number)?.toLong() ?: s(k).toLongOrNull() ?: 0L

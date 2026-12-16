@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -43,6 +44,14 @@ class OverlayService : Service() {
     private var targetHz = 0
     private var busy = false
     private var lastWarn = 0L
+    // thin edge handle + slide-out panel
+    private var handleView: View? = null
+    private var hParams: WindowManager.LayoutParams? = null
+    private var panelView: LinearLayout? = null
+    private var chatView: LinearLayout? = null
+    private var sideRight = false
+    private var handleColor = Color.parseColor("#00F0FF")
+    private val autoClose = Runnable { closePanel() }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -87,15 +96,88 @@ class OverlayService : Service() {
         cur = m
         modeChips.forEach { (k, v) -> styleMode(v, k, k == m) }
         frame?.setStroke(dp(1), m.argb)
+        handleColor = (0x99 shl 24) or (m.argb and 0x00FFFFFF)
+        handleView?.background = handleDrawable()
         targetHz = PerfEngine.targetMode(this, m)?.refreshRate?.toInt() ?: 0
     }
 
     /** Overlay windows are visible over the game, so a refresh-rate hint on ours is the one Android lets us apply in-game. */
     private fun hintOverlay(m: PerfMode) {
-        val p = params ?: return; val r = root ?: return
         val dm = PerfEngine.targetMode(this, m) ?: return
-        p.preferredDisplayModeId = dm.modeId; p.preferredRefreshRate = dm.refreshRate
-        runCatching { getSystemService(WindowManager::class.java).updateViewLayout(r, p) }
+        val wm = getSystemService(WindowManager::class.java)
+        listOf(root to params, handleView to hParams).forEach { (v, p) ->
+            if (v != null && p != null) {
+                p.preferredDisplayModeId = dm.modeId; p.preferredRefreshRate = dm.refreshRate
+                runCatching { wm.updateViewLayout(v, p) }
+            }
+        }
+    }
+
+    private fun edgeGravity() = (if (sideRight) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
+
+    /** Thin, translucent pill hugging the screen edge; the touch area is a bit wider than what is drawn. */
+    private fun handleDrawable(): android.graphics.drawable.Drawable {
+        val pill = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(handleColor) }
+        val gap = dp(11)
+        return android.graphics.drawable.InsetDrawable(pill, if (sideRight) gap else 0, 0, if (sideRight) 0 else gap, 0)
+    }
+
+    private fun openPanel() {
+        val w = root ?: return
+        w.visibility = View.VISIBLE; handleView?.visibility = View.GONE
+        h.removeCallbacks(autoClose); h.postDelayed(autoClose, 12_000)
+    }
+
+    private fun closePanel() {
+        root?.visibility = View.GONE; handleView?.visibility = View.VISIBLE
+        h.removeCallbacks(autoClose)
+    }
+
+    private fun switchSide() {
+        sideRight = !sideRight
+        Prefs.put(this, "ovl_side", if (sideRight) "right" else "left")
+        val wm = getSystemService(WindowManager::class.java)
+        params?.let { p -> p.gravity = edgeGravity(); root?.let { v -> runCatching { wm.updateViewLayout(v, p) } } }
+        hParams?.let { p -> p.gravity = edgeGravity(); handleView?.let { v -> v.background = handleDrawable(); runCatching { wm.updateViewLayout(v, p) } } }
+        val w = root; val a = panelView; val c = chatView
+        if (w != null && a != null && c != null) {
+            w.removeAllViews()
+            if (sideRight) { w.addView(c); w.addView(a) } else { w.addView(a); w.addView(c) }
+        }
+        h.removeCallbacks(autoClose); h.postDelayed(autoClose, 12_000)
+    }
+
+    private fun buildHandle() {
+        val wm = getSystemService(WindowManager::class.java)
+        val hp = WindowManager.LayoutParams(dp(16), dp(90), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT).apply { gravity = edgeGravity(); y = Prefs.int(this@OverlayService, "ovl_y", 0) }
+        val v = View(this)
+        v.background = handleDrawable()
+        var downX = 0f; var downY = 0f; var startY = 0; var dragged = false; var opened = false
+        val maxY = resources.displayMetrics.heightPixels / 2 - dp(60)
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startY = hp.y; dragged = false; opened = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    val inward = if (sideRight) -dx else dx
+                    if (!opened && !dragged && inward > dp(14) && inward > Math.abs(dy)) { opened = true; openPanel() }
+                    else if (!opened && Math.abs(dy) > dp(10)) {
+                        dragged = true
+                        hp.y = (startY + dy.toInt()).coerceIn(-maxY, maxY)
+                        runCatching { wm.updateViewLayout(v, hp) }
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (dragged) Prefs.put(this, "ovl_y", hp.y)
+                    else if (!opened && Math.abs(e.rawX - downX) < dp(8) && Math.abs(e.rawY - downY) < dp(8)) openPanel()
+                }
+            }
+            true
+        }
+        wm.addView(v, hp)
+        handleView = v; hParams = hp
     }
 
     /** Live Thermal & FPS Guard: warns above 42°C (or Android THROTTLE) and offers a one-tap switch to Balance. */
@@ -176,6 +258,7 @@ class OverlayService : Service() {
         body.addView(guardTv)
         body.addView(chip("RAM BOOST", Color.WHITE) { v -> Booster.ramBoost(this, Prefs.launchPkg(this)); v.text = "RAM ✓" })
         body.addView(chip("DND OFF", Color.WHITE) { v -> dndOn = !dndOn; if (Booster.dnd(this, dndOn)) v.text = if (dndOn) "DND ON" else "DND OFF" })
+        body.addView(chip("⇄ SIDE", Color.WHITE) { switchSide() })
         body.addView(SeekBar(this).apply {
             max = 100; progress = 70; layoutParams = LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -187,7 +270,7 @@ class OverlayService : Service() {
         val r = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply { setColor(Color.parseColor("#CC0B0D17")); cornerRadius = dp(16).toFloat(); setStroke(dp(1), cyan); frame = this }
-            addView(chip("⚡", cyan) { body.visibility = if (body.visibility == View.VISIBLE) View.GONE else View.VISIBLE })
+            addView(chip("⚡ ✕", cyan) { closePanel() })
             addView(body)
         }
         val chat = LinearLayout(this).apply {
@@ -210,13 +293,21 @@ class OverlayService : Service() {
                 }, { log.text = it })
             } else if (handle == null) log.text = "Join a Duo room first"
         })
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(r); addView(chat) }
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sideRight = Prefs.str(this, "ovl_side", "left") == "right"
+        if (sideRight) { wrap.addView(chat); wrap.addView(r) } else { wrap.addView(r); wrap.addView(chat) }
+        panelView = r; chatView = chat
         val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
-            .apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT)
+            .apply { gravity = edgeGravity() }
+        // taps on the game close the panel again, so it never gets in the way while playing
+        wrap.setOnTouchListener { _, ev -> if (ev.action == MotionEvent.ACTION_OUTSIDE) closePanel(); false }
+        wrap.visibility = View.GONE
         getSystemService(WindowManager::class.java).addView(wrap, lp)
         root = wrap; params = lp
+        buildHandle()
         showMode(PerfEngine.mode(this)); hintOverlay(cur)   // keep the Hz lock of the saved mode while the game runs
         h.post(tick)
     }
@@ -225,7 +316,8 @@ class OverlayService : Service() {
         h.removeCallbacksAndMessages(null); scope.cancel()
         handle?.close(); handle = null
         root?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
-        root = null
+        handleView?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        root = null; handleView = null
         super.onDestroy()
     }
 }
