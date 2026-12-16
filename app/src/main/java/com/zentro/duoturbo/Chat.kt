@@ -255,7 +255,12 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
             confirmButton = { TextButton({ showBlocked = false }) { Text("Close") } })
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF090719), Color(0xFF10102A), Color(0xFF080B18))))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Glass(ZPink) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Title(title, ZPink) }
@@ -285,8 +290,12 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
                 }
             }
         }
-        Glass(Cyan) {
-            Box(Modifier.fillMaxWidth().height(420.dp)) {
+        Glass(ZViolet) {
+            Box(
+                Modifier.fillMaxWidth().height(420.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, Cyan.copy(alpha = .28f), RoundedCornerShape(18.dp))
+            ) {
             Wall.img?.let {
                 Image(it, null, Modifier.matchParentSize().blur(Wall.blur.dp), contentScale = ContentScale.Crop)
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = Wall.dim)))

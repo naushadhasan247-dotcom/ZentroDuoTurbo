@@ -355,6 +355,14 @@ fun RoomsScreen(
     var friend by remember { mutableStateOf("") }
     var nick by remember { mutableStateOf(Prefs.str(ctx, "nick").ifBlank { "Duo" + myZid.takeLast(4) }) }
     var busy by remember { mutableStateOf(false) }
+    var liveMembers by remember(activeRoom) { mutableStateOf(emptyList<DuoMember>()) }
+
+    DisposableEffect(activeRoom, generation) {
+        val handle = if (activeRoom.isNotBlank()) {
+            be.observeMembers(activeRoom) { liveMembers = it }
+        } else Handle.NONE
+        onDispose { handle.close() }
+    }
 
     if (problem != null) {
         Column(
@@ -422,6 +430,18 @@ fun RoomsScreen(
                             }
                         }
                     }
+                    Neon("＋ Create & Join", ZViolet, false, Modifier.weight(1f)) {
+                        if (busy) return@Neon
+                        val c = input.trim()
+                        if (c.length < 6 || nick.isBlank()) toast("Create a room code first")
+                        else {
+                            busy = true
+                            enter(ctx, c, null, nick.trim(), true) { err ->
+                                busy = false
+                                if (err == null) onJoined(c) else toast(err)
+                            }
+                        }
+                    }
                     Neon("Share", ZBlue, false, Modifier.weight(1f)) {
                         val shareCode = input.trim().ifBlank { activeRoom.ifBlank { myZid } }
                         val msg = "Join my Zentro Duo Turbo room: $shareCode"
@@ -434,6 +454,56 @@ fun RoomsScreen(
                     }
                 }
             }
+        }
+
+        Glass(ZViolet) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Title("DUO RADAR", Cyan)
+                    Text("Find players around your active room", color = ZMuted, fontSize = 10.sp)
+                }
+                ZBubble(42.dp, "⌁")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
+                        .background(ZSurfaceDeep.copy(alpha = .72f))
+                        .border(1.dp, Cyan.copy(alpha = .35f), RoundedCornerShape(13.dp)).padding(10.dp)
+                ) {
+                    Text("ROOM MEMBERS", color = ZMuted, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                    Text("${liveMembers.size}", color = Cyan, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                }
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(13.dp))
+                        .background(ZSurfaceDeep.copy(alpha = .72f))
+                        .border(1.dp, ZPink.copy(alpha = .35f), RoundedCornerShape(13.dp)).padding(10.dp)
+                ) {
+                    Text("MY GAMER ID", color = ZMuted, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                    Text(myZid, color = ZPink, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                }
+            }
+            Title("ONLINE SQUAD", ZGold)
+            if (activeRoom.isBlank()) {
+                Text("Join or create a room to see its live member list here.", color = ZMuted, fontSize = 11.sp, lineHeight = 17.sp)
+            } else if (liveMembers.isEmpty()) {
+                Text("Waiting for squad members to appear in this room…", color = ZMuted, fontSize = 11.sp)
+            } else {
+                liveMembers.forEach { member ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ZRingAvatar(member.nick.ifBlank { member.zid }, 38.dp, online = member.status.equals("online", true))
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(member.nick.ifBlank { "Zentro Gamer" }, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(member.zid, color = ZMuted, fontSize = 10.sp)
+                        }
+                        Text(member.status.uppercase(), color = if (member.status.equals("online", true)) ZGreen else ZMuted, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+            Text("Live squad visibility uses the existing room presence backend; it is not a global player search.", color = ZMuted, fontSize = 9.sp, lineHeight = 14.sp)
         }
 
         Glass(Cyan) {
