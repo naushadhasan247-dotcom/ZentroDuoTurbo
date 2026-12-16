@@ -26,6 +26,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -89,19 +90,109 @@ fun App(act: ComponentActivity) {
         owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
-    LazyColumn(Modifier.fillMaxSize().background(Obsidian), contentPadding = PaddingValues(16.dp, 28.dp, 16.dp, 40.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Text("ZENTRO", color = Cyan, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-            Text("DUO TURBO", color = Crimson, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp)
+    val nav = listOf("HOME", "DUO HUB", "GAMES", "SETTINGS")
+
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF11152B), Obsidian, Color(0xFF080A12))))) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 16.dp, top = 22.dp, end = 16.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("ZENTRO", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+                        Text("DUO TURBO  /  PERFORMANCE STUDIO", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                    }
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(Color(0x2238E8FF)).border(1.dp, Cyan.copy(alpha = .55f), CircleShape), contentAlignment = Alignment.Center) {
+                        Text("NX", color = Cyan, fontWeight = FontWeight.Black, fontSize = 17.sp)
+                    }
+                }
+            }
+            when (tab) {
+                1 -> item { DuoHub(ctx) }
+                2 -> {
+                    item { DashboardHeading("GAME ZONE", "Your installed-game control room") }
+                    item { GameZone(act, tick) }
+                    item { Telemetry(ctx) { tick++ } }
+                    item { Readiness(ctx, tick, launcher) }
+                }
+                3 -> {
+                    item { DashboardHeading("CONTROL CENTER", "Permissions, privacy and app settings") }
+                    item { AppSettings(ctx) }
+                    item { Readiness(ctx, tick, launcher) }
+                }
+                else -> {
+                    item {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF272052), Color(0xFF111B35), Color(0xFF102B37))))
+                            .border(1.dp, Color(0x665FDCFF), RoundedCornerShape(28.dp)).padding(18.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("COMMAND CENTER", color = Color(0xFFB9F7FF), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                                Text("● SYSTEM READY", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.height(13.dp))
+                            Text("LEVEL UP\nYOUR GAME.", color = Color.White, fontSize = 31.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                            Text("Smart tools. Real device data. One control hub.", color = Color(0xFFB7C5D9), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                            Spacer(Modifier.height(16.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                DashboardMetric("MODE", "TURBO", Cyan, Modifier.weight(1f))
+                                DashboardMetric("DEVICE", "ANDROID", Color(0xFFB69CFF), Modifier.weight(1f))
+                                DashboardMetric("STATUS", "ACTIVE", Color(0xFF6AF0B4), Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Neon("OPEN GAME CONTROL", Cyan) { tab = 2 }
+                        }
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DashboardAction("⚡", "GAME TURBO", "Profiles & launch", Modifier.weight(1f)) { tab = 2 }
+                            DashboardAction("◈", "DUO HUB", "Connect & chat", Modifier.weight(1f)) { tab = 1 }
+                        }
+                    }
+                    item { DashboardHeading("LIVE DEVICE OVERVIEW", "Values are shown only when Android exposes them") }
+                    item { Telemetry(ctx) { tick++ } }
+                    item { DashboardHeading("SMART AUTOMATION", "Configure real triggers and permissions") }
+                    item { Readiness(ctx, tick, launcher) }
+                    item { AutomationEngine(ctx, launcher, tick) { tick++ } }
+                    item { GameZone(act, tick) }
+                }
+            }
         }
-        item { Seg(listOf("TURBO", "DUO HUB", "SETTINGS"), tab) { tab = it; Lock.unlocked = false } }
-        if (tab == 1) item { DuoHub(ctx) } else if (tab == 2) item { AppSettings(ctx) } else {
-        item { Readiness(ctx, tick, launcher) }
-        item { AutomationEngine(ctx, launcher, tick) { tick++ } }
-        item { GameZone(act, tick) }
-        item { Telemetry(ctx) { tick++ } }
+        Row(Modifier.fillMaxWidth().background(Color(0xFF101426)).border(1.dp, Color(0x2238DFFF), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).padding(horizontal = 7.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            nav.forEachIndexed { i, label ->
+                val selected = tab == i
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (selected) Color(0x2238DFFF) else Color.Transparent)
+                    .clickable { tab = i; Lock.unlocked = false }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(listOf("⌂", "◎", "🎮", "⚙")[i], color = if (selected) Cyan else Color(0xFF8993AA), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(label, color = if (selected) Cyan else Color(0xFF8993AA), fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = .6.sp)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun DashboardHeading(title: String, subtitle: String) {
+    Column {
+        Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+        Text(subtitle, color = Color(0xFF8996AE), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+@Composable
+private fun DashboardMetric(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(13.dp)).background(Color(0x1FFFFFFF)).border(1.dp, color.copy(alpha = .28f), RoundedCornerShape(13.dp)).padding(10.dp)) {
+        Text(label, color = Color(0xFF9DAAC0), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(value, color = color, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+private fun DashboardAction(symbol: String, title: String, detail: String, modifier: Modifier = Modifier, click: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(18.dp)).background(Color(0xFF171D31)).border(1.dp, Color(0x3345DFFF), RoundedCornerShape(18.dp))
+        .clickable { click() }.padding(14.dp)) {
+        Text(symbol, color = Cyan, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text(title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 8.dp))
+        Text(detail, color = Color(0xFF98A6BC), fontSize = 9.sp, modifier = Modifier.padding(top = 3.dp))
     }
 }
 
