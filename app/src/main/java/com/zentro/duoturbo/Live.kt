@@ -171,7 +171,7 @@ fun FreeAndShare(ctx: Context) {
         if (Build.VERSION.SDK_INT >= 31 && !ctx.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
             Text("Allow exact alarms for on-time alerts", color = Crimson, fontSize = 12.sp,
                 modifier = Modifier.padding(top = 6.dp).clickable { ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) })
-        RuleSwitch("Share my battery, ringer and Free Fire status", share) { share = it; Prefs.put(ctx, "share", it); publishStatus(ctx) }
+        ZSwitchRow("Share my battery, ringer and Free Fire status", share) { share = it; Prefs.put(ctx, "share", it); publishStatus(ctx) }
         if (share) Text("Grant Usage Access (for Free Fire status)", color = Cyan, fontSize = 12.sp,
             modifier = Modifier.clickable { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
     }

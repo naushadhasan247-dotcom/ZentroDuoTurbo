@@ -266,13 +266,13 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
                     }
                 }
             }
-            RuleSwitch("Auto-Translate English → Hindi", autoTr) { autoTr = it; Prefs.put(ctx, "autotr", it) }
+            ZSwitchRow("Auto-Translate English → Hindi", autoTr) { autoTr = it; Prefs.put(ctx, "autotr", it) }
             if (mode != 2 && peerSlot != null && canSend) Pulse(ctx, code, peerSlot)
             val d = dev
             if (d != null && !peerBlocked && mode != 2) Text(
                 "🔋 ${d.bat}% · ${d.ring} · " + (if (d.ff) "🎮 In Free Fire" else "Not in Free Fire") + " · " +
                     SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(d.at)), color = Color.LightGray, fontSize = 12.sp)
-            if (mode != 2) RuleSwitch("Vanish Mode", vanish) { be.setVanish(code, it) }
+            if (mode != 2) ZSwitchRow("Vanish Mode", vanish) { be.setVanish(code, it) }
             if (mode != 2 && canSend) Neon("🔔 RING DUO LOUDLY", Crimson) {
                 if (System.currentTimeMillis() - lastRing < 30_000) toast("Wait 30 seconds between rings") else {
                     lastRing = System.currentTimeMillis()

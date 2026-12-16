@@ -389,7 +389,7 @@ fun AppSettings(ctx: Context) {
         Text(msg, color = col, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
         Neon("CHECK FOR UPDATES", Cyan) { Updater.check(ctx, manual = true) }
         Spacer(Modifier.height(8.dp))
-        RuleSwitch("Check automatically on startup", auto) { auto = it; Prefs.put(ctx, "upd_auto", it) }
+        ZSwitchRow("Check automatically on startup", auto) { auto = it; Prefs.put(ctx, "upd_auto", it) }
         Spacer(Modifier.height(6.dp))
         Field(url, "Update source URL (optional override)") { url = it; Prefs.put(ctx, "upd_url", it) }
         Text("Default: ${BuildConfig.UPDATE_URL}\nGitHub Releases API (…/releases/latest) or a raw version.json. Must be https.",
