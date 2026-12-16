@@ -142,7 +142,9 @@ class FreeReceiver : BroadcastReceiver() {
 fun freeNotification(c: Context) {
     val nm = c.getSystemService(NotificationManager::class.java)
     nm.createNotificationChannel(NotificationChannel("free", "Duo is free", NotificationManager.IMPORTANCE_HIGH))
-    val open = PendingIntent.getActivity(c, 21, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    val launch = c.packageManager.getLaunchIntentForPackage(c.packageName) ?: Intent()
+val open = PendingIntent.getActivity(c, 21, launch, PendingIntent.FLAG_IMMUTABLE)
+
     nm.notify(21, Notification.Builder(c, "free").setSmallIcon(android.R.drawable.ic_popup_reminder)
         .setContentTitle("Duo is Free & Ready to Play!").setContentIntent(open).setAutoCancel(true).build())
 }
