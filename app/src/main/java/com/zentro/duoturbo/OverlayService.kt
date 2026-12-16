@@ -82,17 +82,27 @@ class OverlayService : Service() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun chip(t: String, color: Int, click: (TextView) -> Unit) = TextView(this).apply {
-        text = t; setTextColor(color); textSize = 12f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-        setPadding(dp(10), dp(8), dp(10), dp(8)); setOnClickListener { click(this) }
-        background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#22FFFFFF")) }
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) }
+        text = t; setTextColor(color); textSize = 11f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        letterSpacing = 0.035f
+        setPadding(dp(11), dp(9), dp(11), dp(9)); setOnClickListener { click(this) }
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor("#CC202A50"), Color.parseColor("#CC0C1027"))).apply {
+            cornerRadius = dp(15).toFloat()
+            setStroke(dp(1), (color and 0x00FFFFFF) or 0x66000000)
+        }
+        elevation = dp(5).toFloat()
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
     }
 
     private fun styleMode(tv: TextView, m: PerfMode, on: Boolean) {
-        tv.background = GradientDrawable().apply {
-            cornerRadius = dp(10).toFloat(); setColor(if (on) m.argb else Color.TRANSPARENT); setStroke(dp(1), m.argb)
+        tv.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            if (on) intArrayOf(Color.parseColor("#FFFFA52F"), Color.parseColor("#FFFF35B8"), Color.parseColor("#FF743BFF"))
+            else intArrayOf(Color.parseColor("#AA101329"), Color.parseColor("#CC070A18"))).apply {
+            cornerRadius = dp(13).toFloat()
+            setStroke(dp(1), if (on) Color.WHITE else (m.argb and 0x00FFFFFF) or 0x88000000)
         }
-        tv.setTextColor(if (on) Color.parseColor("#03040B") else m.argb)
+        tv.setTextColor(if (on) Color.WHITE else m.argb)
+        tv.elevation = if (on) dp(9).toFloat() else dp(2).toFloat()
     }
 
     private fun showMode(m: PerfMode) {
@@ -120,7 +130,10 @@ class OverlayService : Service() {
 
     /** Thin, translucent pill hugging the screen edge; the touch area is a bit wider than what is drawn. */
     private fun handleDrawable(): android.graphics.drawable.Drawable {
-        val pill = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(handleColor) }
+        val pill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#FFFFD36B"), Color.parseColor("#FFFF35B8"), Color.parseColor("#FF286BFF"))).apply {
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(1), Color.WHITE)        }
         val gap = dp(11)
         return android.graphics.drawable.InsetDrawable(pill, if (sideRight) gap else 0, 0, if (sideRight) 0 else gap, 0)
     }
@@ -254,8 +267,11 @@ class OverlayService : Service() {
         body.addView(statusTv)
         guardTv = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 10f; typeface = Typeface.DEFAULT_BOLD; visibility = View.GONE
-            setPadding(dp(6), dp(6), dp(6), dp(6)); layoutParams = LinearLayout.LayoutParams(dp(138), -2).apply { setMargins(0, dp(4), 0, dp(4)) }
-            background = GradientDrawable().apply { setColor(Color.parseColor("#CCB3001E")); cornerRadius = dp(8).toFloat() }
+            setPadding(dp(8), dp(8), dp(8), dp(8)); layoutParams = LinearLayout.LayoutParams(dp(138), -2).apply { setMargins(0, dp(5), 0, dp(5)) }
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#DDFF426E"), Color.parseColor("#CC743BFF"))).apply {
+                cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.parseColor("#FFFFA52F"))
+            }
             setOnClickListener { if (cur != PerfMode.BALANCE) boost(PerfMode.BALANCE) }
         }
         body.addView(guardTv)
@@ -276,17 +292,21 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {   // neon-glass panel; the stroke colour follows the active mode (see showMode)
                 orientation = GradientDrawable.Orientation.TL_BR
-                colors = intArrayOf(Color.parseColor("#EE26366D"), Color.parseColor("#EE141A3C"), Color.parseColor("#EE070A18"))
-                cornerRadius = dp(20).toFloat(); setStroke(dp(1), cyan); frame = this
+                colors = intArrayOf(Color.parseColor("#F026366D"), Color.parseColor("#F0141A3C"), Color.parseColor("#F0070A18"))
+                cornerRadius = dp(22).toFloat(); setStroke(dp(2), Color.parseColor("#CCFF35B8")); frame = this
             }
             addView(chip("⚡ ✕", cyan) { closePanel() })
             addView(body)
         }
         val chat = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#E6070A18")); layoutParams = LinearLayout.LayoutParams(dp(200), -2)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#F026366D"), Color.parseColor("#F00C1027"))).apply {
+                cornerRadius = dp(20).toFloat(); setStroke(dp(1), Color.parseColor("#AA39DFFF"))
+            }
+            elevation = dp(12).toFloat(); layoutParams = LinearLayout.LayoutParams(dp(200), -2)
         }
-        val log = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f; maxLines = 9; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val log = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f; maxLines = 9; setPadding(dp(10), dp(10), dp(10), dp(10)); setLineSpacing(dp(3).toFloat(), 1.05f) }
         chat.addView(log)
         listOf("Come Online!", "5 Mins", "Lobby Ready", "Last Match").forEach { t -> chat.addView(chip(t, cyan) { duoSend("msgs", t) }) }
         chat.addView(chip("🔔 RING DUO", red) { duoSend("rings", null) })

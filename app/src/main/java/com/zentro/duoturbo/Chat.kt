@@ -233,7 +233,9 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
     }
     if (pickBlock) {
         val cands = raw.filter { it.zid.isNotBlank() && it.zid != myZid && !Blocks.has(ctx, it.zid) }.distinctBy { it.zid }
-        AlertDialog(onDismissRequest = { pickBlock = false }, title = { Text("Block who?") },
+        AlertDialog(onDismissRequest = { pickBlock = false }, containerColor = ZSurfaceDeep,
+            titleContentColor = ZGold, textContentColor = ZWhite,
+            title = { GradientText("BLOCK A PLAYER", 18.sp, ZNeonGradient, 1.sp) },
             text = { Column {
                 if (cands.isEmpty()) Text("Nobody else has posted in the lobby yet.")
                 cands.forEach { c -> Text("${c.nick} · ${c.zid}", modifier = Modifier.fillMaxWidth().clickable { Blocks.add(ctx, c.zid, c.nick); toast("${c.nick} blocked"); pickBlock = false }.padding(vertical = 10.dp)) }
@@ -242,7 +244,9 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
     }
     if (showBlocked) {
         val l = Blocks.list(ctx)
-        AlertDialog(onDismissRequest = { showBlocked = false }, title = { Text("Blocked users") },
+        AlertDialog(onDismissRequest = { showBlocked = false }, containerColor = ZSurfaceDeep,
+            titleContentColor = ZGold, textContentColor = ZWhite,
+            title = { GradientText("BLOCKED PLAYERS", 18.sp, ZNeonGradient, 1.sp) },
             text = { Column {
                 if (l.isEmpty()) Text("Nobody blocked.")
                 l.forEach { (z, n) -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -300,13 +304,13 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
             }
             }
             if (!canSend) {
-                Text("You blocked this user. Tap to Unblock.", color = Crimson, fontWeight = FontWeight.Bold,
+                Text("⛨  YOU BLOCKED THIS USER · TAP TO UNBLOCK", color = Crimson, fontWeight = FontWeight.Bold,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(Crimson.copy(alpha = 0.15f))
                         .clickable { blockZid?.let { Blocks.remove(ctx, it); toast("User unblocked") } }.padding(14.dp))
             } else {
             Box(Modifier.padding(top = 8.dp)) { MiniBtn("+ Gaming Card", Cyan) { card = true } }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
-                Text("+ Play Mini-Game:", color = Color.White)
+                Text("+ PLAY MINI-GAME", color = ZGold, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.sp)
                 listOf("ttt" to "Tic-Tac-Toe", "rps" to "R·P·S").forEach { (g, label) ->
                     MiniBtn(label, Cyan) { be.send(code, base("game") + mapOf("text" to g, "vanish" to false), ::toast); reply = "" }
                 }
@@ -314,7 +318,9 @@ fun Chat(ctx: Context, code: String, left: () -> Unit) {
             if (card) {
                 var team by remember { mutableStateOf("") }
                 fun post(type: String, t: String) { be.send(code, base(type) + ("text" to t), ::toast); reply = ""; card = false }
-                AlertDialog(onDismissRequest = { card = false }, title = { Text("Gaming Card") },
+                AlertDialog(onDismissRequest = { card = false }, containerColor = ZSurfaceDeep,
+                    titleContentColor = ZGold, textContentColor = ZWhite,
+                    title = { GradientText("GAMING CARD", 18.sp, ZNeonGradient, 1.sp) },
                     text = { Field(team, "Free Fire team code") { team = it.filter(Char::isLetterOrDigit).take(20) } },
                     confirmButton = { TextButton({ if (team.isNotBlank()) post("code", team) }) { Text("Send code") } },
                     dismissButton = { TextButton({
@@ -384,7 +390,7 @@ private fun Bubble(ctx: Context, m: DuoMsg, mine: Boolean, autoTr: Boolean, zoom
         val bubbleBg = if (mine) Brush.linearGradient(listOf(ZOrange.copy(alpha = 0.30f), ZPink.copy(alpha = 0.30f), ZViolet.copy(alpha = 0.36f)))
             else Brush.linearGradient(listOf(ZBlue.copy(alpha = 0.36f), Cyan.copy(alpha = 0.14f)))
         Column(Modifier.widthIn(max = 260.dp).clip(bubbleShape).background(bubbleBg)
-            .border(1.dp, (if (mine) ZPink else Cyan).copy(alpha = 0.35f), bubbleShape)
+            .border(1.2.dp, Brush.linearGradient(listOf((if (mine) ZOrange else Cyan).copy(alpha = 0.85f), ZPink.copy(alpha = 0.55f), ZBlue.copy(alpha = 0.65f))), bubbleShape)
             .combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(10.dp)) {
             if (m.reply.isNotBlank()) Text("┃ ${m.reply}", color = ZMuted, fontSize = 11.sp, maxLines = 2)
             when (m.type) {

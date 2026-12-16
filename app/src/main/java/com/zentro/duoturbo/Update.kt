@@ -1,3 +1,4 @@
+// File: Update.kt
 package com.zentro.duoturbo
 
 import android.content.Context
@@ -9,18 +10,19 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -63,15 +65,9 @@ sealed interface UpState {
     class Downloading(val info: UpdateInfo, val done: Long, val total: Long) : UpState
     class Ready(val info: UpdateInfo, val file: File) : UpState
     class NeedsPermission(val info: UpdateInfo, val file: File) : UpState
-    /** [info] != null means it failed after an update was found (shown in the popup); null = failed check (shown in Settings). */
     class Failed(val msg: String, val info: UpdateInfo? = null) : UpState
 }
 
-/**
- * In-app OTA updater.
- * Source = GitHub Releases API ("…/releases/latest") or a raw version.json; see README "In-app updates".
- * Android installs the new APK over the old one (data and chats are kept) only if package name AND signing key match.
- */
 object Updater {
     var state by mutableStateOf<UpState>(UpState.Idle)
         private set
@@ -86,7 +82,6 @@ object Updater {
 
     fun sourceUrl(c: Context) = Prefs.str(c, "upd_url").trim().ifBlank { BuildConfig.UPDATE_URL }
 
-    /** Call once from MainActivity.onCreate: removes leftovers of a finished install, then does the silent check. */
     fun start(c: Context) {
         val app = c.applicationContext
         if (job?.isActive != true) File(app.cacheDir, "updates").deleteRecursively()
@@ -117,7 +112,6 @@ object Updater {
         }
     }
 
-    /** "Later": remember the version so the silent startup check doesn't nag again (a manual check still shows it). */
     fun later(c: Context) {
         (state as? UpState.Available)?.let { Prefs.put(c, "upd_skip", it.info.versionName) }
         state = UpState.Idle
@@ -128,14 +122,13 @@ object Updater {
     fun cancelDownload() {
         val s = state as? UpState.Downloading ?: return
         job?.cancel(); appCtx?.let { File(it.cacheDir, "updates").deleteRecursively() }
-        post(UpState.Available(s.info))   // queued behind any in-flight progress update so it can't be overwritten
+        post(UpState.Available(s.info))
     }
 
     private var appCtx: Context? = null
 
     fun download(c: Context, info: UpdateInfo) {
-        val app = c.applicationContext
-        appCtx = app
+        val app = c.applicationContext; appCtx = app
         state = UpState.Downloading(info, 0, info.sizeBytes)
         job = scope.launch {
             try {
@@ -144,12 +137,11 @@ object Updater {
                 if (problem != null) { f.delete(); state = UpState.Failed(problem, info); return@launch }
                 state = UpState.Ready(info, f)
                 install(app, info, f)
-            } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { state = UpState.Failed(e.message ?: "Download failed", info) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { state = UpState.Failed(e.message ?: "Download failed", info) }
         }
     }
 
-    /** Opens Android's package installer for the downloaded APK. Asks for "install unknown apps" first if needed. */
     fun install(c: Context, info: UpdateInfo, f: File) {
         val app = c.applicationContext
         if (!app.packageManager.canRequestPackageInstalls()) {
@@ -165,7 +157,6 @@ object Updater {
         }.onFailure { state = UpState.Failed("Couldn't open the installer: ${it.message}", info) }
     }
 
-    // ---------- network ----------
     private fun open(url: String): HttpURLConnection {
         val u = URL(url)
         require(u.protocol == "https") { "Update links must be https://" }
@@ -256,7 +247,6 @@ object Updater {
         } finally { conn.disconnect() }
     }
 
-    // ---------- pre-install checks ----------
     @Suppress("DEPRECATION")
     private fun verify(c: Context, f: File): String? {
         val pm = c.packageManager
@@ -282,17 +272,14 @@ object Updater {
     }
 }
 
-// ================= UI =================
-
 private fun mb(b: Long) = "%.1f".format(b / 1048576f)
 
-/** Gaming-style update popup. Put once in the root composable; it shows itself when [Updater.state] needs the user. */
+/** Neon-Glass + 3D Bubble OTA update popup. */
 @Composable
 fun UpdateHost() {
     val ctx = LocalContext.current
     val st = Updater.state
     val owner = LocalLifecycleOwner.current
-    // Back from the "install unknown apps" settings screen -> continue automatically.
     DisposableEffect(owner) {
         val o = LifecycleEventObserver { _, e ->
             val s = Updater.state
@@ -305,53 +292,83 @@ fun UpdateHost() {
         is UpState.NeedsPermission -> st.info; is UpState.Failed -> st.info; else -> null
     } ?: return
     val busy = st is UpState.Downloading
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(26.dp)
 
     Dialog(onDismissRequest = { if (!busy && !info.force) Updater.later(ctx) },
         properties = DialogProperties(dismissOnBackPress = !busy && !info.force, dismissOnClickOutside = false)) {
-        Column(Modifier.fillMaxWidth().shadow(24.dp, shape, ambientColor = ZPink, spotColor = ZPink)
-            .background(ZSurfaceDeep, shape).border(1.5.dp, ZNeonGradient, shape).padding(20.dp)) {
-            Text(if (st is UpState.Failed) "UPDATE PROBLEM" else "NEW UPDATE AVAILABLE", color = Crimson, fontSize = 13.sp,
-                fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-            Text("v${BuildConfig.VERSION_NAME}  →  v${info.versionName}", color = Cyan, fontSize = 24.sp, fontWeight = FontWeight.Black,
-                modifier = Modifier.padding(top = 6.dp))
-            if (info.sizeBytes > 0) Text("${mb(info.sizeBytes)} MB", color = Color(0x99FFFFFF), fontSize = 11.sp)
+        Column(
+            Modifier.fillMaxWidth()
+                .shadow(24.dp, shape, ambientColor = ZPink, spotColor = ZOrange)
+                .clip(shape)
+                .background(ZGlassGradient)
+                .border(1.5.dp, ZAuroraGradient, shape)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ZBubble(56.dp, if (st is UpState.Failed) "⚠" else "♛", golden = st !is UpState.Failed)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (st is UpState.Failed) "UPDATE PROBLEM" else "NEW UPDATE AVAILABLE",
+                color = if (st is UpState.Failed) Crimson else ZGold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 3.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            GradientText("v${BuildConfig.VERSION_NAME}  →  v${info.versionName}", 22.sp, ZAuroraGradient)
+            if (info.sizeBytes > 0) Text("${mb(info.sizeBytes)} MB", color = ZMuted, fontSize = 11.sp)
             Spacer(Modifier.height(12.dp))
 
             if (st is UpState.Available || st is UpState.Failed) {
-                Text("WHAT'S NEW", color = Color(0xCCFFFFFF), fontSize = 11.sp, letterSpacing = 2.sp)
-                Column(Modifier.fillMaxWidth().heightIn(max = 170.dp).padding(top = 6.dp).background(Color(0x14FFFFFF), RoundedCornerShape(12.dp))
-                    .verticalScroll(rememberScrollState()).padding(10.dp)) {
-                    Text(info.notes.ifBlank { "Bug fixes and improvements." }, color = Color.White, fontSize = 12.sp)
+                Column(Modifier.fillMaxWidth()) {
+                    Text("WHAT'S NEW", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 165.dp).padding(top = 6.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x55070A18))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp))
+                            .verticalScroll(rememberScrollState()).padding(12.dp)
+                    ) {
+                        Text(info.notes.ifBlank { "Bug fixes and improvements." }, color = ZWhite, fontSize = 12.sp)
+                    }
+                    Text(
+                        "Your chats and settings are kept — the update installs over the current app.",
+                        color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
-                Text("Your chats and settings are kept — the update installs over the current app.", color = Color(0x99FFFFFF), fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 8.dp))
             }
             Spacer(Modifier.height(14.dp))
 
             when (st) {
                 is UpState.Available -> {
-                    Neon("UPDATE NOW", Crimson) { Updater.download(ctx, info) }
+                    Neon("UPDATE NOW", ZOrange) { Updater.download(ctx, info) }
                     if (!info.force) { Spacer(Modifier.height(8.dp)); Neon("LATER", Cyan, false) { Updater.later(ctx) } }
                 }
                 is UpState.Downloading -> {
                     val f = if (st.total > 0) (st.done.toFloat() / st.total).coerceIn(0f, 1f) else 0f
-                    LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().height(10.dp),
-                        color = ZPink, trackColor = Color(0x22FFFFFF))
-                    Text(if (st.total > 0) "${(f * 100).toInt()}%  ·  ${mb(st.done)} / ${mb(st.total)} MB" else "${mb(st.done)} MB",
-                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
+                    Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x33FFFFFF))) {
+                        Box(
+                            Modifier.fillMaxWidth(f.coerceAtLeast(0.03f)).fillMaxHeight()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Brush.horizontalGradient(listOf(ZOrange, ZPink, Cyan)))
+                        )
+                    }
+                    Text(
+                        if (st.total > 0) "${(f * 100).toInt()}%  ·  ${mb(st.done)} / ${mb(st.total)} MB" else "${mb(st.done)} MB",
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 12.dp)
+                    )
                     Neon("CANCEL", Cyan, false) { Updater.cancelDownload() }
                 }
                 is UpState.Ready -> {
-                    Text("Download complete. Confirm in Android's installer to finish.", color = Color.White, fontSize = 13.sp)
+                    Text("Download complete. Confirm in Android's installer to finish.", color = ZWhite, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
-                    Neon("INSTALL NOW", Crimson) { Updater.install(ctx, st.info, st.file) }
+                    Neon("INSTALL NOW", ZOrange) { Updater.install(ctx, st.info, st.file) }
                     Spacer(Modifier.height(8.dp)); Neon("CLOSE", Cyan, false) { Updater.close() }
                 }
                 is UpState.NeedsPermission -> {
-                    Text("Allow Zentro Duo Turbo to install updates, then come back — the install continues automatically.", color = Color.White, fontSize = 13.sp)
+                    Text("Allow Zentro Duo Turbo to install updates, then come back — the install continues automatically.", color = ZWhite, fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
-                    Neon("ALLOW & CONTINUE", Crimson) { Updater.install(ctx, st.info, st.file) }
+                    Neon("ALLOW & CONTINUE", ZOrange) { Updater.install(ctx, st.info, st.file) }
                     Spacer(Modifier.height(8.dp)); Neon("CANCEL", Cyan, false) { Updater.close() }
                 }
                 is UpState.Failed -> {
@@ -366,7 +383,6 @@ fun UpdateHost() {
     }
 }
 
-/** Settings tab: update controls. */
 @Composable
 fun AppSettings(ctx: Context) {
     val st = Updater.state
@@ -374,28 +390,33 @@ fun AppSettings(ctx: Context) {
     var url by remember { mutableStateOf(Prefs.str(ctx, "upd_url")) }
     val last = Prefs.long(ctx, "upd_last", 0L)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    ZHeader("SETTINGS", "App version and updates")
-    Glass(Cyan) {
-        Title("APP UPDATE")
-        Text("Installed: v${BuildConfig.VERSION_NAME}  (build ${BuildConfig.VERSION_CODE})", color = Color.White, fontSize = 14.sp,
-            fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-        val (msg, col) = when (st) {
-            UpState.Checking -> "Checking for updates…" to Cyan
-            is UpState.UpToDate -> st.msg to Cyan
-            is UpState.Available -> "Update v${st.info.versionName} is available." to Crimson
-            is UpState.Downloading -> "Downloading v${st.info.versionName}…" to Cyan
-            is UpState.Ready, is UpState.NeedsPermission -> "Update downloaded — ready to install." to Crimson
-            is UpState.Failed -> st.msg to Crimson
-            UpState.Idle -> (if (last > 0) "Last checked ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(last))}" else "Not checked yet") to Color(0x99FFFFFF)
+        ZHeader("SETTINGS", "App version and updates")
+        Glass(Cyan) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ZBubble(42.dp, "♛", golden = true)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Title("APP UPDATE")
+                    Text("Installed: v${BuildConfig.VERSION_NAME}  (build ${BuildConfig.VERSION_CODE})", color = ZWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            val (msg, col) = when (st) {
+                UpState.Checking -> "Checking for updates…" to Cyan
+                is UpState.UpToDate -> st.msg to ZGreen
+                is UpState.Available -> "Update v${st.info.versionName} is available." to Crimson
+                is UpState.Downloading -> "Downloading v${st.info.versionName}…" to Cyan
+                is UpState.Ready, is UpState.NeedsPermission -> "Update downloaded — ready to install." to Crimson
+                is UpState.Failed -> st.msg to Crimson
+                UpState.Idle -> (if (last > 0) "Last checked ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(last))}" else "Not checked yet") to ZMuted
+            }
+            Text(msg, color = col, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
+            Neon("CHECK FOR UPDATES", Cyan) { Updater.check(ctx, manual = true) }
+            Spacer(Modifier.height(8.dp))
+            ZSwitchRow("Check automatically on startup", auto) { auto = it; Prefs.put(ctx, "upd_auto", it) }
+            Spacer(Modifier.height(6.dp))
+            Field(url, "Update source URL (optional override)") { url = it; Prefs.put(ctx, "upd_url", it) }
+            Text("Default: ${BuildConfig.UPDATE_URL}\nGitHub Releases API (…/releases/latest) or a raw version.json. Must be https.",
+                color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         }
-        Text(msg, color = col, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-        Neon("CHECK FOR UPDATES", Cyan) { Updater.check(ctx, manual = true) }
-        Spacer(Modifier.height(8.dp))
-        ZSwitchRow("Check automatically on startup", auto) { auto = it; Prefs.put(ctx, "upd_auto", it) }
-        Spacer(Modifier.height(6.dp))
-        Field(url, "Update source URL (optional override)") { url = it; Prefs.put(ctx, "upd_url", it) }
-        Text("Default: ${BuildConfig.UPDATE_URL}\nGitHub Releases API (…/releases/latest) or a raw version.json. Must be https.",
-            color = Color(0x88FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
-    }
     }
 }

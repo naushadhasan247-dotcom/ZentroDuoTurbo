@@ -1,5 +1,6 @@
 package com.zentro.duoturbo
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,9 +20,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,6 +36,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,18 +104,21 @@ fun ZentroTheme(content: @Composable () -> Unit) {
     }
 }
 
-/** Glossy 3D bubble with a glyph in it (the crown logo). */
 @Composable
-fun ZBubble(size: androidx.compose.ui.unit.Dp, glyph: String = "♛") {
-    Box(Modifier.size(size).shadow(12.dp, CircleShape, ambientColor = ZPink, spotColor = ZPink)
-        .clip(CircleShape).background(ZNeonGradient), contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().background(Brush.radialGradient(
-            listOf(Color(0x88FFFFFF), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.value * 1.2f, size.value * 0.9f))))
-        Text(glyph, color = Color.White, fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.Black)
+fun ZBubble(size: Dp, glyph: String = "♛", golden: Boolean = false) {
+    val bg = if (golden) ZGoldGradient else ZNeonGradient
+    val glow = if (golden) ZOrange else ZPink
+    Box(
+        Modifier.size(size).shadow(14.dp, CircleShape, ambientColor = glow, spotColor = glow)
+            .clip(CircleShape).background(bg).border(1.dp, Color(0x66FFFFFF), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.matchParentSize().background(
+            Brush.radialGradient(listOf(Color(0x99FFFFFF), Color.Transparent), center = Offset(size.value * 0.9f, size.value * 0.6f))
+        ))
+        Text(glyph, color = Color.White, fontSize = (size.value * 0.48f).sp, fontWeight = FontWeight.Black)
     }
 }
-
-// ───────────── Shared components (names / signatures unchanged) ─────────────
 
 @Composable
 fun Glass(glow: Color = Cyan, content: @Composable ColumnScope.() -> Unit) {
@@ -195,5 +207,114 @@ fun VSlider(label: String, v: Float, color: Color, change: (Float) -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         Text(label, color = Color(0xCCFFFFFF), fontSize = 11.sp)
+    }
+}
+
+val ZGoldGradient = Brush.linearGradient(listOf(ZGold, ZOrange, ZPink))
+
+@Composable
+fun ZBackHeader(title: String, sub: String, onBack: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    Row(
+        Modifier.fillMaxWidth().shadow(10.dp, shape, ambientColor = ZViolet, spotColor = ZViolet)
+            .clip(shape).background(ZGlassGradient).border(1.dp, ZAuroraGradient, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).background(Color(0x22FFFFFF))
+                .border(1.dp, Cyan.copy(alpha = 0.55f), CircleShape).clickable { onBack() },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(16.dp)) {
+                val w = size.width; val h = size.height
+                drawLine(Color.White, Offset(w * 0.75f, h * 0.5f), Offset(w * 0.2f, h * 0.5f), 2.5.dp.toPx(), StrokeCap.Round)
+                drawLine(Color.White, Offset(w * 0.45f, h * 0.22f), Offset(w * 0.2f, h * 0.5f), 2.5.dp.toPx(), StrokeCap.Round)
+                drawLine(Color.White, Offset(w * 0.45f, h * 0.78f), Offset(w * 0.2f, h * 0.5f), 2.5.dp.toPx(), StrokeCap.Round)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            GradientText(title, 19.sp, ZNeonGradient, 2.sp)
+            Text(sub, color = ZMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun ZRingAvatar(label: String, size: Dp = 46.dp, ringBrush: Brush = ZNeonGradient, online: Boolean? = null) {
+    val letter = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Z"
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.matchParentSize().clip(CircleShape).background(ZSurfaceDeep).border(2.dp, ringBrush, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(letter, color = Color.White, fontSize = (size.value * 0.4f).sp, fontWeight = FontWeight.Black)
+        }
+        if (online != null) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(size * 0.28f).clip(CircleShape)
+                    .background(if (online) ZGreen else ZMuted).border(1.5.dp, Obsidian, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+fun StatSquareCard(
+    title: String, value: String, sub: String, accent: Color, iconType: Int,
+    modifier: Modifier = Modifier, onClick: () -> Unit = {}
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier.shadow(10.dp, shape, ambientColor = accent, spotColor = accent).clip(shape)
+            .background(ZGlassGradient).border(1.dp, Brush.linearGradient(listOf(accent.copy(alpha = 0.7f), ZPink.copy(alpha = 0.25f))), shape)
+            .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = 0.16f))
+                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(20.dp)) {
+                val w = size.width; val h = size.height
+                when (iconType) {
+                    0 -> {
+                        drawRoundRect(accent, Offset(w * 0.12f, h * 0.2f), Size(w * 0.76f, h * 0.6f), CornerRadius(4f, 4f), Stroke(2.dp.toPx()))
+                        drawLine(accent, Offset(w * 0.12f, h * 0.58f), Offset(w * 0.88f, h * 0.58f), 1.6.dp.toPx())
+                        drawCircle(accent, 1.8.dp.toPx(), Offset(w * 0.72f, h * 0.7f))
+                    }
+                    1 -> {
+                        drawRoundRect(accent, Offset(w * 0.22f, h * 0.22f), Size(w * 0.56f, h * 0.56f), CornerRadius(4f, 4f), Stroke(2.dp.toPx()))
+                        for (k in 0..2) {
+                            val p = w * (0.32f + k * 0.18f)
+                            drawLine(accent, Offset(p, h * 0.06f), Offset(p, h * 0.2f), 1.6.dp.toPx(), StrokeCap.Round)
+                            drawLine(accent, Offset(p, h * 0.8f), Offset(p, h * 0.94f), 1.6.dp.toPx(), StrokeCap.Round)
+                        }
+                    }
+                    2 -> {
+                        for (k in 0..2) {
+                            val x = w * (0.2f + k * 0.28f)
+                            drawLine(accent, Offset(x, h * 0.85f), Offset(x, h * (0.62f - k * 0.2f)), 3.2.dp.toPx(), StrokeCap.Round)
+                        }
+                    }
+                    else -> {
+                        val p = Path().apply {
+                            moveTo(w * 0.1f, h * 0.76f); lineTo(w * 0.14f, h * 0.28f); lineTo(w * 0.36f, h * 0.52f)
+                            lineTo(w * 0.5f, h * 0.2f); lineTo(w * 0.64f, h * 0.52f); lineTo(w * 0.86f, h * 0.28f)
+                            lineTo(w * 0.9f, h * 0.76f); close()
+                        }
+                        drawPath(p, accent)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(value, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = ZMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

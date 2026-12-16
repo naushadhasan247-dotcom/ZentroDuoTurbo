@@ -1,16 +1,21 @@
 package com.zentro.duoturbo
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
+import android.os.Process
+import android.os.StatFs
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.telephony.SmsManager
@@ -21,8 +26,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,8 +38,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,20 +52,22 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -66,28 +75,55 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    override fun onStop() { super.onStop(); if (!Lock.picking) { Lock.unlocked = false; Lock.calcOpen = false }; publishStatus(this) }
-    override fun onResume() { super.onResume(); Lock.picking = false; shaker.start() }
+    override fun onStop() {
+        super.onStop()
+        if (!Lock.picking) {
+            Lock.unlocked = false
+            Lock.calcOpen = false
+        }
+        publishStatus(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Lock.picking = false
+        shaker.start()
+    }
+
     private val shaker by lazy { Shake(this) }
-    override fun onPause() { shaker.stop(); super.onPause() }
+    override fun onPause() {
+        shaker.stop()
+        super.onPause()
+    }
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
-        Hindi.preload()   // downloads the offline English-Hindi model in the background on first launch
-        window.statusBarColor = 0xFF03040B.toInt(); window.navigationBarColor = 0xFF03040B.toInt()
+        Hindi.preload()
+        window.statusBarColor = 0xFF03040B.toInt()
+        window.navigationBarColor = 0xFF03040B.toInt()
         if (stealthOn(this)) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        Updater.start(this)   // silent update check (throttled to every 6 h, can be switched off in Settings)
-        setContent { ZentroTheme { Box {
-            App(this@MainActivity)
-            val hidden = stealthOn(this@MainActivity) && !Lock.calcOpen
-            if (hidden) Calculator(this@MainActivity) else UpdateHost()   // never pop an app-branded dialog over the stealth calculator
-        } } }
+        Updater.start(this)
+        setContent {
+            ZentroTheme {
+                Box {
+                    App(this@MainActivity)
+                    val hidden = stealthOn(this@MainActivity) && !Lock.calcOpen
+                    if (hidden) Calculator(this@MainActivity) else UpdateHost()
+                }
+            }
+        }
     }
+}
+
+private enum class NavTab(val label: String) {
+    HOME("Home"), CHAT("Chat"), ROOMS("Rooms"), SETTINGS("Settings")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -95,42 +131,81 @@ class MainActivity : ComponentActivity() {
 fun App(act: ComponentActivity) {
     val ctx: Context = act
     var tick by remember { mutableIntStateOf(0) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var settingsSub by rememberSaveable { mutableIntStateOf(0) }
+    var roomCode by remember(Bk.rev) { mutableStateOf(Prefs.str(ctx, "room")) }
+
     LaunchedEffect(Lock.panic) { if (Lock.panic > 0) tab = 0 }
     LaunchedEffect(Lock.openDuo) { if (Lock.openDuo > 0) tab = 1 }
+
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
-        owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
+        val o = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                tick++
+                roomCode = Prefs.str(ctx, "room")
+            }
+        }
+        owner.lifecycle.addObserver(o)
+        onDispose { owner.lifecycle.removeObserver(o) }
     }
+
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
     val reqs = remember(tick) { buildReqs(ctx, launcher) }
     val okN = reqs.count { it.ok }
-    var splash by rememberSaveable { mutableStateOf(!stealthOn(ctx)) }   // no app-branded splash while stealth calculator is active
+    var splash by rememberSaveable { mutableStateOf(!stealthOn(ctx)) }
     val imeUp = WindowInsets.isImeVisible
+
     Box(Modifier.fillMaxSize().background(Obsidian)) {
         ZBackdrop()
         Column(Modifier.fillMaxSize()) {
-            AppHeader(okN, reqs.size)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (tab == 1) item { DuoHub(ctx) } else if (tab == 2) item { AppSettings(ctx) } else {
-                    item { Hero(ctx, okN, reqs.size) { tab = 1; Lock.unlocked = false } }
-                    item { Readiness(ctx, tick, launcher) }
-                    item { AutomationEngine(ctx, launcher, tick) { tick++ } }
-                    item { GameZone(act, tick) }
-                    item { Telemetry(ctx) { tick++ } }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (tab) {
+                    0 -> HomeScreen(
+                        act = act,
+                        ok = okN,
+                        total = reqs.size,
+                        tick = tick,
+                        onTick = { tick++ },
+                        openReadiness = { settingsSub = 2; tab = 3 }
+                    )
+                    1 -> ChatScreen(
+                        ctx = ctx,
+                        roomCode = roomCode,
+                        onRoomChange = { roomCode = it },
+                        onGoRooms = { tab = 2 }
+                    )
+                    2 -> RoomsScreen(
+                        ctx = ctx,
+                        activeRoom = roomCode,
+                        onJoined = { c -> roomCode = c; tab = 1 },
+                        onLeft = { roomCode = "" }
+                    )
+                    else -> SettingsScreen(
+                        act = act,
+                        sub = settingsSub,
+                        onSub = { settingsSub = it },
+                        ok = okN,
+                        total = reqs.size,
+                        tick = tick,
+                        launcher = launcher,
+                        roomCode = roomCode,
+                        onRoomCleared = { roomCode = "" },
+                        onChanged = { tick++ }
+                    )
                 }
             }
-            if (!imeUp) BottomNav(tab) { tab = it; Lock.unlocked = false }
+            if (!imeUp) {
+                BottomNav(tab) {
+                    tab = it
+                    if (it != 3) settingsSub = 0
+                    Lock.unlocked = false
+                }
+            }
         }
         if (splash) Splash { splash = false }
     }
 }
-
-// ───────────── Premium shell: splash, header, hero, bottom navigation ─────────────
-
-private enum class NavTab(val label: String) { TURBO("TURBO"), DUO("DUO HUB"), SETTINGS("SETTINGS") }
 
 @Composable
 private fun Splash(done: () -> Unit) {
@@ -140,87 +215,262 @@ private fun Splash(done: () -> Unit) {
     val pulse by inf.animateFloat(0.92f, 1.08f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse")
     val spin by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "spin")
     LaunchedEffect(Unit) { delay(1300); go = true; delay(450); done() }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade }.background(Obsidian)
-        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
-        contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = fade }.background(Obsidian)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+        contentAlignment = Alignment.Center
+    ) {
         ZBackdrop()
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(170.dp), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.fillMaxSize().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(Modifier.size(164.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize().graphicsLayer { scaleX = pulse; scaleY = pulse }) {
                     rotate(spin) {
-                        drawCircle(Brush.sweepGradient(listOf(ZOrange, ZPink, ZViolet, Cyan, ZOrange)),
-                            radius = size.minDimension / 2f - 4.dp.toPx(), style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round))
+                        drawCircle(
+                            Brush.sweepGradient(listOf(ZGold, ZOrange, ZPink, ZViolet, Cyan, ZGold)),
+                            radius = size.minDimension / 2f - 4.dp.toPx(),
+                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                        )
                     }
                 }
-                Box(Modifier.graphicsLayer { scaleX = pulse; scaleY = pulse }) { ZBubble(88.dp) }
+                Box(Modifier.graphicsLayer { scaleX = pulse; scaleY = pulse }) { ZBubble(90.dp, "♛", golden = true) }
             }
-            Spacer(Modifier.height(22.dp))
-            GradientText("ZENTRO", 38.sp, spacing = 8.sp)
-            Text("DUO TURBO", color = ZMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 8.sp)
-            Spacer(Modifier.height(6.dp))
-            Text("NEON CYBER", color = Cyan, fontSize = 10.sp, letterSpacing = 4.sp)
+            Spacer(Modifier.height(26.dp))
+            GradientText("Zentro Duo", 34.sp, ZGoldGradient, spacing = 2.sp)
+            Text("Turbo ⚡", color = Cyan, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+            Spacer(Modifier.height(10.dp))
+            Text("Connect  •  Boost  •  Explore", color = ZMuted, fontSize = 12.sp, letterSpacing = 1.sp)
+            Spacer(Modifier.height(34.dp))
+            CircularProgressIndicator(Modifier.size(28.dp), color = ZPink, trackColor = Color(0x22FFFFFF), strokeWidth = 3.dp)
+            Spacer(Modifier.height(8.dp))
+            Text("Loading...", color = ZMuted, fontSize = 11.sp)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppHeader(ok: Int, total: Int) {
-    val shape = RoundedCornerShape(28.dp)
-    val all = ok == total
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-        .shadow(12.dp, shape, ambientColor = ZViolet, spotColor = ZViolet).clip(shape)
-        .background(ZGlassGradient).border(1.dp, ZAuroraGradient, shape)
-        .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        ZBubble(42.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            GradientText("ZENTRO DUO", 19.sp, spacing = 2.sp)
-            Text("TURBO  •  NEON CYBER", color = ZMuted, fontSize = 10.sp, letterSpacing = 2.sp)
-        }
-        val c = if (all) ZGreen else ZOrange
-        Row(Modifier.clip(RoundedCornerShape(14.dp)).background(c.copy(alpha = 0.14f))
-            .border(1.dp, c.copy(alpha = 0.6f), RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(c))
-            Spacer(Modifier.width(6.dp))
-            Text(if (all) "READY" else "$ok/$total", color = c, fontSize = 11.sp, fontWeight = FontWeight.Black)
+private fun HomeScreen(
+    act: ComponentActivity,
+    ok: Int,
+    total: Int,
+    tick: Int,
+    onTick: () -> Unit,
+    openReadiness: () -> Unit
+) {
+    val ctx: Context = act
+    val scope = rememberCoroutineScope()
+    var boosting by remember { mutableStateOf<PerfMode?>(null) }
+    var showTuner by remember { mutableStateOf(false) }
+
+    var freeRamMb by remember { mutableLongStateOf(Booster.freeRamMb(ctx)) }
+    var totalRamGb by remember { mutableFloatStateOf(0f) }
+    var freeStorageGb by remember { mutableFloatStateOf(0f) }
+    var totalStorageGb by remember { mutableFloatStateOf(0f) }
+    var tempC by remember { mutableFloatStateOf(Booster.batteryTemp(ctx)) }
+    var pingMs by remember { mutableIntStateOf(-1) }
+    var dataMb by remember { mutableFloatStateOf(0f) }
+    var mode by remember(tick) { mutableStateOf(PerfEngine.mode(ctx)) }
+
+    val lo = LocalLifecycleOwner.current
+    LaunchedEffect(lo, tick) {
+        lo.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                freeRamMb = Booster.freeRamMb(ctx)
+                val mi = ActivityManager.MemoryInfo()
+                ctx.getSystemService(ActivityManager::class.java)?.getMemoryInfo(mi)
+                totalRamGb = mi.totalMem / (1024f * 1024f * 1024f)
+
+                runCatching {
+                    val sf = StatFs(Environment.getDataDirectory().path)
+                    freeStorageGb = sf.availableBytes / (1024f * 1024f * 1024f)
+                    totalStorageGb = sf.totalBytes / (1024f * 1024f * 1024f)
+                }
+
+                val rx = TrafficStats.getUidRxBytes(Process.myUid()).coerceAtLeast(0L)
+                val tx = TrafficStats.getUidTxBytes(Process.myUid()).coerceAtLeast(0L)
+                dataMb = (rx + tx) / (1024f * 1024f)
+
+                tempC = Booster.batteryTemp(ctx)
+                pingMs = Booster.ping()
+                mode = PerfEngine.mode(ctx)
+                delay(3000)
+            }
         }
     }
-}
 
-/** Home hero: ring shows how many of the real required permissions are granted (live, not sample data). */
-@Composable
-private fun Hero(ctx: Context, ok: Int, total: Int, openDuo: () -> Unit) {
     val frac = if (total == 0) 1f else ok.toFloat() / total
-    val prog by animateFloatAsState(frac, tween(900), label = "ring")
-    val all = ok == total
-    Glass(ZPink) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(170.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val w = 14.dp.toPx(); val inset = w / 2f + 4.dp.toPx()
-                    val sz = Size(size.width - inset * 2, size.height - inset * 2)
-                    drawArc(Color(0x22FFFFFF), 0f, 360f, false, Offset(inset, inset), sz, style = Stroke(w))
-                    if (prog > 0f) rotate(-90f) {
-                        drawArc(Brush.sweepGradient(listOf(ZOrange, ZPink, ZViolet, Cyan, ZOrange)), 0f, 360f * prog, false,
-                            Offset(inset, inset), sz, style = Stroke(w, cap = StrokeCap.Round))
+    val pct = (frac * 100f).roundToInt().coerceIn(0, 100)
+    val prog by animateFloatAsState(frac, tween(850), label = "homeRing")
+    val allOk = ok == total
+
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        val headShape = RoundedCornerShape(24.dp)
+        Row(
+            Modifier.fillMaxWidth()
+                .shadow(12.dp, headShape, ambientColor = ZViolet, spotColor = ZViolet)
+                .clip(headShape)
+                .background(ZGlassGradient)
+                .border(1.dp, ZAuroraGradient, headShape)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ZBubble(42.dp, "♛", golden = true)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                GradientText("Zentro Duo", 19.sp, ZGoldGradient, 1.sp)
+                Text("Turbo ⚡", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            }
+            val badgeCol = if (allOk) ZGreen else ZOrange
+            Row(
+                Modifier.clip(RoundedCornerShape(14.dp))
+                    .background(badgeCol.copy(alpha = 0.14f))
+                    .border(1.dp, badgeCol.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                    .clickable { openReadiness() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(badgeCol))
+                Spacer(Modifier.width(6.dp))
+                Text(if (allOk) "READY" else "$ok/$total", color = badgeCol, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            }
+        }
+
+        Glass(ZPink) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(168.dp).clickable { if (!allOk) openReadiness() else showTuner = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val w = 13.dp.toPx()
+                        val inset = w / 2f + 4.dp.toPx()
+                        val sz = Size(size.width - inset * 2, size.height - inset * 2)
+                        drawArc(Color(0x24FFFFFF), 0f, 360f, false, Offset(inset, inset), sz, style = Stroke(w))
+                        if (prog > 0f) {
+                            rotate(-90f) {
+                                drawArc(
+                                    Brush.sweepGradient(listOf(ZOrange, ZPink, ZViolet, Cyan, ZOrange)),
+                                    0f, 360f * prog, false, Offset(inset, inset), sz,
+                                    style = Stroke(w, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        GradientText("$pct%", 34.sp, ZAuroraGradient)
+                        Text("⚡", fontSize = 14.sp)
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    GradientText("$ok/$total", 34.sp, ZAuroraGradient)
-                    Text(if (all) "ALL SET" else "SETUP", color = if (all) ZGreen else ZOrange, fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (allOk) ZGreen else ZOrange))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (allOk) "System Optimized" else "$ok/$total Permissions Granted",
+                        color = if (allOk) ZGreen else ZOrange,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Neon("🚀 Smart Boost", ZOrange, true, Modifier.weight(1f)) {
+                        boosting = PerfEngine.mode(ctx)
+                    }
+                    Neon("🔔 Test Alarm", ZViolet, true, Modifier.weight(1f)) {
+                        Trigger.ring(ctx)
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(if (all) "Every permission is granted. Alarm, overlay and boost are ready."
-             else "${total - ok} permission(s) still need attention. Grant them in System Readiness below.",
-            color = ZMuted, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Neon("TEST ALARM", Crimson, true, Modifier.weight(1f)) { Trigger.ring(ctx) }
-            Neon("DUO HUB", Cyan, false, Modifier.weight(1f)) { openDuo() }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatSquareCard(
+                title = "Storage",
+                value = "%.1f GB".format(freeStorageGb),
+                sub = "of %.0f GB free".format(totalStorageGb),
+                accent = Cyan,
+                iconType = 0,
+                modifier = Modifier.weight(1f),
+                onClick = { showTuner = true }
+            )
+            StatSquareCard(
+                title = "RAM Free",
+                value = if (freeRamMb >= 1024) "%.1f GB".format(freeRamMb / 1024f) else "$freeRamMb MB",
+                sub = "of %.1f GB · tap boost".format(totalRamGb),
+                accent = ZOrange,
+                iconType = 1,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    scope.launch {
+                        val before = Booster.freeRamMb(ctx)
+                        Booster.ramBoost(ctx, Prefs.launchPkg(ctx))
+                        delay(350)
+                        freeRamMb = Booster.freeRamMb(ctx)
+                        val gained = (freeRamMb - before).coerceAtLeast(0L)
+                        Toast.makeText(ctx, "RAM boosted (+$gained MB)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatSquareCard(
+                title = "Data & Ping",
+                value = if (pingMs < 0) "Offline" else "$pingMs ms",
+                sub = "%.1f MB session".format(dataMb),
+                accent = ZBlue,
+                iconType = 2,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    scope.launch {
+                        pingMs = Booster.ping()
+                        Toast.makeText(ctx, if (pingMs < 0) "Network offline" else "Live ping: $pingMs ms", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+            StatSquareCard(
+                title = "PRO Turbo",
+                value = mode.label.uppercase(),
+                sub = "%.1f°C · Game Tuner".format(tempC),
+                accent = ZGold,
+                iconType = 3,
+                modifier = Modifier.weight(1f),
+                onClick = { showTuner = true }
+            )
+        }
+    }
+
+    boosting?.let { m ->
+        BoostDialog(m, Prefs.launchPkg(ctx), act) { r ->
+            boosting = null
+            freeRamMb = Booster.freeRamMb(ctx)
+            tempC = r.batteryC
+            onTick()
+            Toast.makeText(ctx, "${r.mode.label} · +${r.freedMb} MB · ${r.hz} Hz", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    if (showTuner) {
+        ModalBottomSheet(onDismissRequest = { showTuner = false }, containerColor = ZSurfaceDeep) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                GameZone(act, tick)
+                Telemetry(ctx) { onTick() }
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
 }
@@ -229,51 +479,329 @@ private fun Hero(ctx: Context, ok: Int, total: Int, openDuo: () -> Unit) {
 private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
     val h = androidx.compose.ui.platform.LocalHapticFeedback.current
     val shape = RoundedCornerShape(30.dp)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-        .shadow(14.dp, shape, ambientColor = ZBlue, spotColor = ZBlue).clip(shape)
-        .background(ZGlassGradient).border(1.dp, ZAuroraGradient, shape).padding(6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
+            .shadow(16.dp, shape, ambientColor = ZBlue, spotColor = ZBlue)
+            .clip(shape)
+            .background(ZGlassGradient)
+            .border(1.dp, ZAuroraGradient, shape)
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         NavTab.entries.forEachIndexed { i, t ->
             val on = selected == i
             val tint = if (on) Color.White else ZMuted
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
-                .background(if (on) ZNeonGradient else androidx.compose.ui.graphics.SolidColor(Color.Transparent))
-                .clickable { h.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onSelect(i) }
-                .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.weight(1f)
+                    .then(if (on) Modifier.shadow(10.dp, RoundedCornerShape(22.dp), ambientColor = ZPink, spotColor = ZOrange) else Modifier)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(if (on) Brush.linearGradient(listOf(ZOrange, ZPink)) else androidx.compose.ui.graphics.SolidColor(Color.Transparent))
+                    .clickable {
+                        h.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        onSelect(i)
+                    }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Canvas(Modifier.size(22.dp)) { drawNavIcon(i, tint) }
                 Spacer(Modifier.height(3.dp))
-                Text(t.label, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, maxLines = 1)
+                Text(t.label, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1)
             }
         }
     }
 }
 
-/** Tab icons are drawn on a Canvas (the project has no material-icons-extended dependency). */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawNavIcon(i: Int, c: Color) {
+private fun DrawScope.drawNavIcon(i: Int, c: Color) {
     val w = size.width; val hh = size.height
     when (i) {
-        0 -> {   // home
+        0 -> {
             val p = Path().apply {
-                moveTo(w * .5f, hh * .08f); lineTo(w * .96f, hh * .5f); lineTo(w * .82f, hh * .5f); lineTo(w * .82f, hh * .92f)
+                moveTo(w * .5f, hh * .08f); lineTo(w * .94f, hh * .48f); lineTo(w * .8f, hh * .48f); lineTo(w * .8f, hh * .92f)
                 lineTo(w * .58f, hh * .92f); lineTo(w * .58f, hh * .62f); lineTo(w * .42f, hh * .62f); lineTo(w * .42f, hh * .92f)
-                lineTo(w * .18f, hh * .92f); lineTo(w * .18f, hh * .5f); lineTo(w * .04f, hh * .5f); close()
+                lineTo(w * .2f, hh * .92f); lineTo(w * .2f, hh * .48f); lineTo(w * .06f, hh * .48f); close()
             }
             drawPath(p, c)
         }
-        1 -> {   // duo (two linked bubbles)
-            drawCircle(c, w * .27f, Offset(w * .33f, hh * .5f))
-            drawCircle(c.copy(alpha = 0.65f), w * .27f, Offset(w * .67f, hh * .5f))
+        1 -> {
+            drawRoundRect(
+                c,
+                topLeft = Offset(w * 0.08f, hh * 0.14f),
+                size = Size(w * 0.84f, hh * 0.6f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.2f, w * 0.2f)
+            )
+            val tail = Path().apply {
+                moveTo(w * 0.24f, hh * 0.7f)
+                lineTo(w * 0.16f, hh * 0.9f)
+                lineTo(w * 0.44f, hh * 0.72f)
+                close()
+            }
+            drawPath(tail, c)
         }
-        else -> {   // settings gear
+        2 -> {
+            drawCircle(c, w * 0.18f, Offset(w * 0.36f, hh * 0.3f))
+            drawCircle(c.copy(alpha = 0.7f), w * 0.15f, Offset(w * 0.68f, hh * 0.34f))
+            drawArc(c, 180f, 180f, true, Offset(w * 0.12f, hh * 0.54f), Size(w * 0.48f, hh * 0.46f))
+            drawArc(c.copy(alpha = 0.7f), 180f, 180f, true, Offset(w * 0.48f, hh * 0.58f), Size(w * 0.4f, hh * 0.4f))
+        }
+        else -> {
             val ctr = Offset(w / 2f, hh / 2f)
             drawCircle(c, w * .22f, ctr, style = Stroke(w * .12f))
             for (k in 0 until 8) {
                 val a = k * Math.PI / 4
-                drawLine(c, Offset(ctr.x + (w * .3f * cos(a)).toFloat(), ctr.y + (w * .3f * sin(a)).toFloat()),
+                drawLine(
+                    c,
+                    Offset(ctr.x + (w * .3f * cos(a)).toFloat(), ctr.y + (w * .3f * sin(a)).toFloat()),
                     Offset(ctr.x + (w * .45f * cos(a)).toFloat(), ctr.y + (w * .45f * sin(a)).toFloat()),
-                    strokeWidth = w * .13f, cap = StrokeCap.Round)
+                    strokeWidth = w * .13f, cap = StrokeCap.Round
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    act: ComponentActivity,
+    sub: Int,
+    onSub: (Int) -> Unit,
+    ok: Int,
+    total: Int,
+    tick: Int,
+    launcher: ManagedActivityResultLauncher<Array<String>, Map<String, Boolean>>,
+    roomCode: String,
+    onRoomCleared: () -> Unit,
+    onChanged: () -> Unit
+) {
+    val ctx: Context = act
+    val myZid = remember { Ids.myZid(ctx) }
+    var nick by remember { mutableStateOf(Prefs.str(ctx, "nick").ifBlank { "Duo" + myZid.takeLast(4) }) }
+    var ffl by remember { mutableStateOf(Prefs.bool(ctx, "ffl", true)) }
+    var sms by remember { mutableStateOf(Prefs.bool(ctx, "offline", false)) }
+    var side by remember(tick) { mutableStateOf(Prefs.bool(ctx, "overlay", false)) }
+    var mode by remember(tick) { mutableStateOf(PerfEngine.mode(ctx)) }
+    var updAuto by remember { mutableStateOf(Prefs.bool(ctx, "upd_auto", true)) }
+    var updUrl by remember { mutableStateOf(Prefs.str(ctx, "upd_url")) }
+
+    val pct = if (total == 0) 100 else ((ok.toFloat() / total) * 100f).roundToInt().coerceIn(0, 100)
+
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        when (sub) {
+            0 -> {
+                ZHeader("Settings", "Customize Your App")
+
+                Glass(ZPink) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ZBubble(52.dp, "♛", golden = true)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(nick, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("ID: $myZid", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${Backend.kind(ctx).uppercase()}  •  ${if (ok == total) "ALL READY" else "$ok/$total PERMS"}",
+                                color = if (ok == total) ZGreen else ZOrange,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        MiniBtn("Copy", ZViolet) {
+                            ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zentro ID", myZid))
+                            Toast.makeText(ctx, "ID copied: $myZid", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+
+                Glass(Cyan) {
+                    Title("QUICK CONTROLS")
+                    Spacer(Modifier.height(6.dp))
+                    ZSwitchRow("Alarm Notification (Free Fire)", ffl) { ffl = it; Prefs.put(ctx, "ffl", it) }
+                    ZSwitchRow("Offline SMS Trigger", sms) {
+                        sms = it; Prefs.put(ctx, "offline", it); onChanged()
+                        if (it) launcher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
+                    }
+                    ZSwitchRow("Floating In-Game Sidebar", side) {
+                        if (it && !Settings.canDrawOverlays(ctx)) {
+                            ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                        } else {
+                            side = it; Prefs.put(ctx, "overlay", it)
+                            val i = Intent(ctx, OverlayService::class.java)
+                            if (it) ContextCompat.startForegroundService(ctx, i) else ctx.stopService(i)
+                        }
+                    }
+                }
+
+                Glass(ZOrange) {
+                    Column(Modifier.fillMaxWidth().clickable { onSub(2) }) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Title("READINESS & TRIGGERS", ZOrange)
+                            Text("$pct%  ($ok/$total)", color = if (ok == total) ZGreen else ZOrange, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x28FFFFFF))) {
+                            Box(
+                                Modifier.fillMaxWidth((pct / 100f).coerceIn(0.04f, 1f)).fillMaxHeight()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Brush.horizontalGradient(listOf(ZOrange, ZPink, Cyan)))
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("Tap to configure Permissions, Siren MP3, Free Fire & SMS Triggers, and Game Tuner ›", color = ZMuted, fontSize = 11.sp)
+                    }
+                }
+
+                SettingsNavRow("👤  Profile", "Nickname, Zentro ID & Blocked Users", ZPink) { onSub(1) }
+                SettingsNavRow("⚡  Readiness & Triggers", "Permissions, Alarm Engine & Game Zone", Cyan) { onSub(2) }
+                SettingsNavRow("🛡  Advanced", "Performance Mode, Privacy Lock, Backend & Updates", ZViolet) { onSub(3) }
+                SettingsNavRow("ℹ  About", "Version v${BuildConfig.VERSION_NAME}, Update Check & Share", ZGold) { onSub(4) }
+            }
+
+            1 -> {
+                ZBackHeader("Profile", "Your Zentro identity & blocked list") { onSub(0) }
+                Glass(ZPink) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ZBubble(74.dp, "♛", golden = true)
+                        Spacer(Modifier.height(10.dp))
+                        GradientText(nick, 20.sp, ZGoldGradient)
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("ID: $myZid", color = Cyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(10.dp))
+                            MiniBtn("Copy", Cyan) {
+                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zentro ID", myZid))
+                                Toast.makeText(ctx, "ID copied", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Field(nick, "Display Nickname") {
+                        nick = it.take(20)
+                        Prefs.put(ctx, "nick", nick.trim())
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ProfileInfoRow("Backend Engine", Backend.kind(ctx).replaceFirstChar { it.uppercase() }, Cyan)
+                    ProfileInfoRow("Active Room", roomCode.ifBlank { "Not joined" }, if (roomCode.isNotBlank()) ZGreen else ZMuted)
+                    ProfileInfoRow("Perf Mode", mode.label, mode.color)
+                    Spacer(Modifier.height(10.dp))
+                    Neon("SHARE PROFILE ID", Cyan, false) {
+                        val msg = "Add me on Zentro Duo Turbo! My Zentro ID: $myZid"
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Share Zentro ID").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    if (roomCode.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Neon("LEAVE CURRENT ROOM ($roomCode)", Crimson, false) {
+                            Backend.get(ctx).leave(roomCode, Prefs.str(ctx, "slot", "a"))
+                            Prefs.put(ctx, "room", "")
+                            onRoomCleared()
+                            Toast.makeText(ctx, "Left room", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                BlockedUsers(ctx)
+            }
+
+            2 -> {
+                ZBackHeader("Readiness & Triggers", "All permissions, alarm triggers & game tuner") { onSub(0) }
+                Readiness(ctx, tick, launcher)
+                AutomationEngine(ctx, launcher, tick) { onChanged() }
+                GameZone(act, tick)
+                Telemetry(ctx) { onChanged() }
+            }
+
+            3 -> {
+                ZBackHeader("Advanced", "Performance, stealth privacy, updates & backend") { onSub(0) }
+                Glass(mode.color) {
+                    Title("PERFORMANCE MODE", mode.color)
+                    Spacer(Modifier.height(8.dp))
+                    PerfSwitcher(mode) { m ->
+                        mode = m
+                        val pkg = Prefs.launchPkg(ctx)
+                        PerfEngine.setMode(ctx, m, pkg)
+                        Toast.makeText(ctx, "Mode set to ${m.label}", Toast.LENGTH_SHORT).show()
+                    }
+                    PerfModeInfo(mode)
+                }
+
+                DuoSettings(ctx)
+                FreeAndShare(ctx)
+
+                Glass(Cyan) {
+                    val st = Updater.state
+                    Title("AUTO-UPDATE")
+                    Spacer(Modifier.height(6.dp))
+                    ZSwitchRow("Check automatically on startup", updAuto) { updAuto = it; Prefs.put(ctx, "upd_auto", it) }
+                    Spacer(Modifier.height(6.dp))
+                    Field(updUrl, "Update source URL (optional override)") { updUrl = it; Prefs.put(ctx, "upd_url", it) }
+                    val msg = when (st) {
+                        UpState.Checking -> "Checking for updates…"
+                        is UpState.UpToDate -> st.msg
+                        is UpState.Available -> "Update v${st.info.versionName} available!"
+                        is UpState.Failed -> st.msg
+                        else -> "Current: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
+                    }
+                    Text(msg, color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp))
+                    Neon("CHECK FOR UPDATES", Cyan, false) { Updater.check(ctx, manual = true) }
+                }
+
+                BackendPanel(ctx)
+            }
+
+            else -> {
+                ZBackHeader("About", "App version & diagnostics") { onSub(0) }
+                Glass(ZGold) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ZBubble(74.dp, "♛", golden = true)
+                        Spacer(Modifier.height(12.dp))
+                        GradientText("Zentro Duo Turbo", 24.sp, ZGoldGradient)
+                        Text("Connect  •  Boost  •  Explore", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    ProfileInfoRow("Version", "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", Color.White)
+                    ProfileInfoRow("Package", ctx.packageName, ZMuted)
+                    ProfileInfoRow("Active Cloud", Backend.kind(ctx).replaceFirstChar { it.uppercase() }, Cyan)
+                    ProfileInfoRow("Permissions", "$ok / $total granted", if (ok == total) ZGreen else ZOrange)
+                    Spacer(Modifier.height(12.dp))
+                    Neon("CHECK FOR UPDATES", Cyan, true) { Updater.check(ctx, manual = true) }
+                    Spacer(Modifier.height(8.dp))
+                    Neon("INVITE A FRIEND", ZPink, false) {
+                        val c = Prefs.str(ctx, "code", Prefs.CODE_DEFAULT).ifBlank { Prefs.CODE_DEFAULT }
+                        val msg = "Join me on Zentro Duo Turbo! My Zentro ID is $myZid (Offline SMS code: $c)"
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Invite friend").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsNavRow(title: String, sub: String, accent: Color, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(ZGlassGradient)
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(sub, color = ZMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", color = accent, fontSize = 22.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun ProfileInfoRow(label: String, value: String, color: Color) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = ZMuted, fontSize = 12.sp)
+        Text(value, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -282,22 +810,33 @@ private class Req(val n: String, val ok: Boolean, val g: () -> Unit)
 private fun buildReqs(ctx: Context, launcher: ManagedActivityResultLauncher<Array<String>, Map<String, Boolean>>): List<Req> {
     fun p(x: String) = ContextCompat.checkSelfPermission(ctx, x) == PackageManager.PERMISSION_GRANTED
     fun go(a: String, pkg: Boolean = true) = ctx.startActivity(Intent(a).apply {
-        if (pkg) data = Uri.parse("package:${ctx.packageName}"); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+        if (pkg) data = Uri.parse("package:${ctx.packageName}"); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    })
     val offline = Prefs.bool(ctx, "offline", false)
     val sms = arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
     return buildList {
-        if (Build.VERSION.SDK_INT >= 33) add(Req("POST_NOTIFICATIONS", p(Manifest.permission.POST_NOTIFICATIONS),
-            { launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }))
+        if (Build.VERSION.SDK_INT >= 33) add(
+            Req("POST_NOTIFICATIONS", p(Manifest.permission.POST_NOTIFICATIONS),
+                { launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) })
+        )
         add(Req("SYSTEM_ALERT_WINDOW (overlay)", Settings.canDrawOverlays(ctx), { go(Settings.ACTION_MANAGE_OVERLAY_PERMISSION) }))
-        add(Req("DND ACCESS (notification policy)", ctx.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted,
-            { go(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false) }))
+        add(
+            Req("DND ACCESS (notification policy)", ctx.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted,
+                { go(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false) })
+        )
         add(Req("WRITE_SETTINGS (brightness)", Settings.System.canWrite(ctx), { go(Settings.ACTION_MANAGE_WRITE_SETTINGS) }))
-        add(Req("IGNORE BATTERY OPTIMIZATION", ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName),
-            { go(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) }))
-        add(Req("NOTIFICATION ACCESS (Free Fire alarm)", NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName),
-            { go(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false) }))
-        if (Build.VERSION.SDK_INT >= 34) add(Req("FULL SCREEN ALARM (lock screen)", ctx.getSystemService(NotificationManager::class.java).canUseFullScreenIntent(),
-            { go(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) }))
+        add(
+            Req("IGNORE BATTERY OPTIMIZATION", ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName),
+                { go(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) })
+        )
+        add(
+            Req("NOTIFICATION ACCESS (Free Fire alarm)", NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName),
+                { go(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false) })
+        )
+        if (Build.VERSION.SDK_INT >= 34) add(
+            Req("FULL SCREEN ALARM (lock screen)", ctx.getSystemService(NotificationManager::class.java).canUseFullScreenIntent(),
+                { go(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) })
+        )
         if (offline) sms.forEach { x -> add(Req(x.substringAfterLast('.'), p(x), { launcher.launch(sms) })) }
     }
 }
@@ -308,7 +847,8 @@ fun Readiness(ctx: Context, tick: Int, launcher: ManagedActivityResultLauncher<A
     val okN = rows.count { it.ok }
     Glass(if (okN == rows.size) Cyan else Crimson) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Title("SYSTEM READINESS"); Text("$okN/${rows.size}", color = if (okN == rows.size) Cyan else Crimson, fontWeight = FontWeight.Black)
+            Title("SYSTEM READINESS")
+            Text("$okN/${rows.size}", color = if (okN == rows.size) Cyan else Crimson, fontWeight = FontWeight.Black)
         }
         Spacer(Modifier.height(8.dp))
         rows.forEach { r ->
@@ -316,9 +856,14 @@ fun Readiness(ctx: Context, tick: Int, launcher: ManagedActivityResultLauncher<A
                 Box(Modifier.size(10.dp).clip(CircleShape).background(if (r.ok) Cyan else Crimson))
                 Spacer(Modifier.width(10.dp))
                 Text(r.n, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                if (!r.ok) Text("GRANT", color = Crimson, fontWeight = FontWeight.Black, fontSize = 12.sp,
+                if (!r.ok) Text(
+                    "GRANT",
+                    color = Crimson,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).border(1.dp, Crimson, RoundedCornerShape(8.dp))
-                        .combinedClickableSafe(r.g).padding(horizontal = 10.dp, vertical = 5.dp))
+                        .combinedClickableSafe(r.g).padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
     }
@@ -331,9 +876,13 @@ private fun Modifier.combinedClickableSafe(f: () -> Unit) = this.combinedClickab
 fun sendRing(ctx: Context) {
     val n = Prefs.str(ctx, "partner").trim()
     val code = Prefs.str(ctx, "code", Prefs.CODE_DEFAULT).ifBlank { Prefs.CODE_DEFAULT }
-    if (n.length < 5) { Toast.makeText(ctx, "Save partner's number first", Toast.LENGTH_SHORT).show(); return }
+    if (n.length < 5) {
+        Toast.makeText(ctx, "Save partner's number first", Toast.LENGTH_SHORT).show()
+        return
+    }
     if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
-        Toast.makeText(ctx, "Grant SEND_SMS first", Toast.LENGTH_SHORT).show(); return
+        Toast.makeText(ctx, "Grant SEND_SMS first", Toast.LENGTH_SHORT).show()
+        return
     }
     runCatching {
         val sm = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
@@ -343,9 +892,11 @@ fun sendRing(ctx: Context) {
 }
 
 @Composable
-fun zSwitchColors() = SwitchDefaults.colors(checkedTrackColor = ZPink, checkedThumbColor = Color.White,
+fun zSwitchColors() = SwitchDefaults.colors(
+    checkedTrackColor = ZPink, checkedThumbColor = Color.White,
     checkedBorderColor = Color.Transparent, uncheckedTrackColor = Color(0x33FFFFFF), uncheckedThumbColor = ZMuted,
-    uncheckedBorderColor = Color(0x44FFFFFF))
+    uncheckedBorderColor = Color(0x44FFFFFF)
+)
 
 @Composable
 fun ZSwitchRow(label: String, v: Boolean, on: (Boolean) -> Unit) =
@@ -356,7 +907,12 @@ fun ZSwitchRow(label: String, v: Boolean, on: (Boolean) -> Unit) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AutomationEngine(ctx: Context, launcher: ManagedActivityResultLauncher<Array<String>, Map<String, Boolean>>, tick: Int, changed: () -> Unit) {
+fun AutomationEngine(
+    ctx: Context,
+    launcher: ManagedActivityResultLauncher<Array<String>, Map<String, Boolean>>,
+    tick: Int,
+    changed: () -> Unit
+) {
     var ffl by remember { mutableStateOf(Prefs.bool(ctx, "ffl", true)) }
     var ffAny by remember { mutableStateOf(Prefs.bool(ctx, "ff_any", false)) }
     var kw by remember { mutableStateOf(Prefs.str(ctx, "ff_kw", Prefs.FF_KW)) }
@@ -375,7 +931,8 @@ fun AutomationEngine(ctx: Context, launcher: ManagedActivityResultLauncher<Array
             runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val name = runCatching {
                 ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null }
+                    if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                }
             }.getOrNull() ?: "Custom siren"
             Prefs.put(ctx, "siren_uri", uri.toString()); Prefs.put(ctx, "siren_name", name); sirenName = name
         }
@@ -384,8 +941,10 @@ fun AutomationEngine(ctx: Context, launcher: ManagedActivityResultLauncher<Array
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Glass(Crimson) {
             Title("ALARM ENGINE · ACTIONS", Crimson)
-            Text("On any trigger: alarm volume → 100%, siren loops, vibration, screen wakes with full-screen alert.",
-                color = Color(0xCCFFFFFF), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp))
+            Text(
+                "On any trigger: alarm volume → 100%, siren loops, vibration, screen wakes with full-screen alert.",
+                color = Color(0xCCFFFFFF), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+            )
             Neon("TEST ALARM NOW", Crimson) { Trigger.ring(ctx) }
             Spacer(Modifier.height(12.dp))
             Text("SIREN: $sirenName", color = Color.White, fontSize = 13.sp, maxLines = 1)
@@ -393,34 +952,42 @@ fun AutomationEngine(ctx: Context, launcher: ManagedActivityResultLauncher<Array
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Neon("PICK MP3", Cyan, false, Modifier.weight(1f)) { pick.launch(arrayOf("audio/*")) }
                 Neon("USE DEFAULT", Cyan, false, Modifier.weight(1f)) {
-                    Prefs.put(ctx, "siren_uri", ""); Prefs.put(ctx, "siren_name", "Built-in siren"); sirenName = "Built-in siren" }
+                    Prefs.put(ctx, "siren_uri", ""); Prefs.put(ctx, "siren_name", "Built-in siren"); sirenName = "Built-in siren"
+                }
             }
         }
 
         Glass(Cyan) {
             Title("TRIGGER 1 · FREE FIRE NOTIFICATION")
-            Text("Rings when Free Fire India, MAX or Normal (or any app you add) posts a matching notification. Needs internet ON; Free Fire can be closed.",
-                color = Color(0xCCFFFFFF), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            Text(
+                "Rings when Free Fire India, MAX or Normal (or any app you add) posts a matching notification. Needs internet ON; Free Fire can be closed.",
+                color = Color(0xCCFFFFFF), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
+            )
             ZSwitchRow("Rule enabled", ffl) { ffl = it; Prefs.put(ctx, "ffl", it) }
             if (ffl) {
                 if (!access) Neon("GRANT NOTIFICATION ACCESS", Crimson) {
-                    ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                else Text("● Listening for Free Fire notifications", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } else Text("● Listening for Free Fire notifications", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Field(kw, "Keywords (comma separated)") { kw = it; Prefs.put(ctx, "ff_kw", it) }
                 ZSwitchRow("Trigger on ANY Free Fire notification", ffAny) { ffAny = it; Prefs.put(ctx, "ff_any", it) }
                 val pm = ctx.packageManager
                 val inst = Prefs.FF_PKGS.mapNotNull { p ->
                     if (pm.getLaunchIntentForPackage(p) == null) null
-                    else when (p) { "com.dts.freefireind" -> "India"; "com.dts.freefiremax" -> "MAX"; else -> "Normal" } }
-                Text("Installed: ${if (inst.isEmpty()) "no Free Fire found" else inst.joinToString(" · ")}  (all 3 versions are always watched)",
-                    color = Color(0x99FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    else when (p) { "com.dts.freefireind" -> "India"; "com.dts.freefiremax" -> "MAX"; else -> "Normal" }
+                }
+                Text(
+                    "Installed: ${if (inst.isEmpty()) "no Free Fire found" else inst.joinToString(" · ")}  (all 3 versions are always watched)",
+                    color = Color(0x99FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(vertical = 4.dp)
+                )
                 Spacer(Modifier.height(6.dp))
                 Text("EXTRA WATCHED APPS (keyword match required) · tap ✕ to remove", color = Color(0xCCFFFFFF), fontSize = 11.sp)
                 watch.forEach { p ->
                     val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(p, 0)).toString() }.getOrDefault(p)
-                    Text("✕  $label", color = Crimson, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.combinedClickableSafe { watch = watch - p; Prefs.put(ctx, "watch_pkgs", watch.joinToString(",")) }.padding(vertical = 6.dp))
+                    Text(
+                        "✕  $label", color = Crimson, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.combinedClickableSafe { watch = watch - p; Prefs.put(ctx, "watch_pkgs", watch.joinToString(",")) }.padding(vertical = 6.dp)
+                    )
                 }
                 Spacer(Modifier.height(4.dp))
                 Neon("+ ADD APP TO WATCH", Cyan, false) { picker = true }
@@ -435,16 +1002,20 @@ fun AutomationEngine(ctx: Context, launcher: ManagedActivityResultLauncher<Array
                     Text("LAST FREE FIRE NOTIFICATIONS SEEN", color = Color(0xCCFFFFFF), fontSize = 11.sp)
                     Text("REFRESH", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.combinedClickableSafe { logTick++ })
                 }
-                if (ffLog.isEmpty()) Text("Nothing captured yet. After one real invite, refresh and tune the keywords to match its text.",
-                    color = Color(0x88FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                if (ffLog.isEmpty()) Text(
+                    "Nothing captured yet. After one real invite, refresh and tune the keywords to match its text.",
+                    color = Color(0x88FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)
+                )
                 ffLog.forEach { Text("• $it", color = Color.White, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 4.dp)) }
             }
         }
 
         Glass(Crimson) {
             Title("TRIGGER 2 · OFFLINE SMS", Crimson)
-            Text("Rings when an SMS containing your keyword arrives. Works with Wi-Fi and mobile data fully OFF.",
-                color = Color(0xCCFFFFFF), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            Text(
+                "Rings when an SMS containing your keyword arrives. Works with Wi-Fi and mobile data fully OFF.",
+                color = Color(0xCCFFFFFF), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
+            )
             ZSwitchRow("Rule enabled", sms) {
                 sms = it; Prefs.put(ctx, "offline", it); changed()
                 if (it) launcher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
@@ -460,8 +1031,10 @@ fun AutomationEngine(ctx: Context, launcher: ManagedActivityResultLauncher<Array
                     val msg = "Text $c to my number to ring my phone offline 🔥 (Free Fire duo!)"
                     ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("duo", msg))
                     Toast.makeText(ctx, "Invite copied", Toast.LENGTH_SHORT).show()
-                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg),
-                        "Share invite").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    ctx.startActivity(
+                        Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Share invite")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Neon("SEND RING SMS TO PARTNER (optional)", Crimson, false) { sendRing(ctx) }
@@ -492,19 +1065,28 @@ fun GameZone(act: ComponentActivity, tick: Int) {
             val label = remember(pkg) { runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
             val icon = remember(pkg) { runCatching { pm.getApplicationIcon(pkg).toBitmap(160, 160).asImageBitmap() }.getOrNull() }
             val on = pkg == sel; val s = RoundedCornerShape(20.dp)
-            Column(Modifier.width(110.dp).clip(s).background(Color(0x14FFFFFF)).border(if (on) 2.dp else 1.dp, if (on) Cyan else Color(0x33FFFFFF), s)
-                .combinedClickable(onClick = { sel = pkg; Prefs.put(ctx, "sel", pkg) }, onLongClick = {
-                    games = games - pkg; Prefs.put(ctx, "games", games.joinToString(",")) }).padding(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.width(110.dp).clip(s).background(Color(0x14FFFFFF))
+                    .border(if (on) 2.dp else 1.dp, if (on) Cyan else Color(0x33FFFFFF), s)
+                    .combinedClickable(
+                        onClick = { sel = pkg; Prefs.put(ctx, "sel", pkg) },
+                        onLongClick = { games = games - pkg; Prefs.put(ctx, "games", games.joinToString(",")) }
+                    ).padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 icon?.let { Image(it, null, Modifier.size(64.dp).clip(RoundedCornerShape(16.dp))) }
                 Spacer(Modifier.height(6.dp))
                 Text(label, color = Color.White, fontSize = 12.sp, maxLines = 1, fontWeight = FontWeight.Bold)
             }
         }
         item {
-            Box(Modifier.size(width = 110.dp, height = 120.dp).clip(RoundedCornerShape(20.dp)).border(1.dp, Crimson, RoundedCornerShape(20.dp))
-                .combinedClickable(onClick = { sheet = true }), contentAlignment = Alignment.Center) {
-                Text("+ ADD\nGAME", color = Crimson, fontWeight = FontWeight.Black, fontSize = 14.sp)
+            Box(
+                Modifier.size(width = 110.dp, height = 120.dp).clip(RoundedCornerShape(20.dp))
+                    .border(1.dp, Crimson, RoundedCornerShape(20.dp))
+                    .combinedClickable(onClick = { sheet = true }),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+ ADD\nGAME", color = Crimson, fontWeight = FontWeight.Black, fontSize = 14.sp, textAlign = TextAlign.Center)
             }
         }
     }
@@ -522,8 +1104,10 @@ fun AppPicker(ctx: Context, pick: (String) -> Unit) {
     val pm = ctx.packageManager
     val apps by produceState(emptyList<Pair<String, String>>()) {
         value = withContext(Dispatchers.Default) {
-            pm.getInstalledApplications(0).filter { pm.getLaunchIntentForPackage(it.packageName) != null && it.packageName != ctx.packageName }
-                .map { pm.getApplicationLabel(it).toString() to it.packageName }.sortedBy { it.first.lowercase() }
+            pm.getInstalledApplications(0)
+                .filter { pm.getLaunchIntentForPackage(it.packageName) != null && it.packageName != ctx.packageName }
+                .map { pm.getApplicationLabel(it).toString() to it.packageName }
+                .sortedBy { it.first.lowercase() }
         }
     }
     var q by remember { mutableStateOf("") }
@@ -545,7 +1129,6 @@ fun AppPicker(ctx: Context, pick: (String) -> Unit) {
 fun Tuner(act: ComponentActivity, pkg: String, tick: Int = 0) {
     val ctx: Context = act; val k = "g_${pkg}_"
     var fps by remember(pkg) { mutableIntStateOf(Prefs.int(ctx, k + "fps", 60)) }
-    // tick: the in-game sidebar can change the mode, so re-read it whenever the app resumes
     var mode by remember(pkg, tick) { mutableIntStateOf(Prefs.int(ctx, k + "mode", PerfEngine.mode(ctx).ordinal)) }
     var boosting by remember { mutableStateOf<PerfMode?>(null) }
     var afterBoost by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -575,7 +1158,7 @@ fun Tuner(act: ComponentActivity, pkg: String, tick: Int = 0) {
             mode = m.ordinal; PerfEngine.setMode(ctx, m, pkg)
             if (m != PerfMode.BALANCE && !ctx.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)
                 Toast.makeText(ctx, "Grant DND access for full ${m.label} Mode", Toast.LENGTH_SHORT).show()
-            if (m == PerfMode.BALANCE) scope.launch {            // Balance applies instantly; High/Ultra get the Deep Boost animation
+            if (m == PerfMode.BALANCE) scope.launch {
                 val r = PerfEngine.run(ctx, m, pkg, act)
                 fps = fpsOpts.minByOrNull { abs(it - r.targetHz) } ?: fps; Prefs.put(ctx, k + "fps", fps)
                 Toast.makeText(ctx, "Balance · +${r.freedMb} MB · ${r.hz} Hz", Toast.LENGTH_SHORT).show()
@@ -590,15 +1173,16 @@ fun Tuner(act: ComponentActivity, pkg: String, tick: Int = 0) {
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Auto-brightness override", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Switch(auto, { auto = it; Prefs.put(ctx, k + "auto", it); Booster.brightness(ctx, bright, it) },
-                colors = zSwitchColors())
+            Switch(auto, { auto = it; Prefs.put(ctx, k + "auto", it); Booster.brightness(ctx, bright, it) }, colors = zSwitchColors())
         }
         Spacer(Modifier.height(10.dp))
         Text("SENSITIVITY GUIDE PRESET (saved per game)", color = Color(0xCCFFFFFF), fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
         Seg(presets, preset) { preset = it; Prefs.put(ctx, k + "ps", it) }
-        Text("Profile: ${presets[preset]} @ ${(sens * 100).toInt()} — enter this in the game's own sensitivity settings.",
-            color = Color(0x99FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        Text(
+            "Profile: ${presets[preset]} @ ${(sens * 100).toInt()} — enter this in the game's own sensitivity settings.",
+            color = Color(0x99FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp)
+        )
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Floating in-game sidebar", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
             Switch(side, {
@@ -612,12 +1196,15 @@ fun Tuner(act: ComponentActivity, pkg: String, tick: Int = 0) {
             }, colors = zSwitchColors())
         }
         Neon("LAUNCH & BOOST", PerfMode.of(mode).color) {
-            if (ctx.packageManager.getLaunchIntentForPackage(pkg) == null) { Toast.makeText(ctx, "Game not installed", Toast.LENGTH_SHORT).show(); return@Neon }
+            if (ctx.packageManager.getLaunchIntentForPackage(pkg) == null) {
+                Toast.makeText(ctx, "Game not installed", Toast.LENGTH_SHORT).show()
+                return@Neon
+            }
             val m = PerfMode.of(mode)
             PerfEngine.setMode(ctx, m, pkg)
-            if (m != PerfMode.ULTRA) Booster.brightness(ctx, bright, auto)   // Ultra locks its own brightness
+            if (m != PerfMode.ULTRA) Booster.brightness(ctx, bright, auto)
             afterBoost = {
-                if (m != PerfMode.ULTRA) Booster.musicVol(ctx, audio)       // Ultra sets the 80% clarity level
+                if (m != PerfMode.ULTRA) Booster.musicVol(ctx, audio)
                 if (side && Settings.canDrawOverlays(ctx)) ContextCompat.startForegroundService(ctx, Intent(ctx, OverlayService::class.java))
                 ctx.packageManager.getLaunchIntentForPackage(pkg)?.let { ctx.startActivity(it) }
             }
@@ -634,7 +1221,8 @@ fun Tuner(act: ComponentActivity, pkg: String, tick: Int = 0) {
 
 @Composable
 fun RowScope.Tile(l: String, v: String, c: Color) = Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-    Text(v, color = c, fontSize = 15.sp, fontWeight = FontWeight.Black); Text(l, color = Color(0x99FFFFFF), fontSize = 11.sp)
+    Text(v, color = c, fontSize = 15.sp, fontWeight = FontWeight.Black)
+    Text(l, color = Color(0x99FFFFFF), fontSize = 11.sp)
 }
 
 @Composable
@@ -647,7 +1235,10 @@ fun Telemetry(ctx: Context, changed: () -> Unit = {}) {
     val lo = LocalLifecycleOwner.current
     LaunchedEffect(lo) {
         lo.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { t = Booster.batteryTemp(ctx); ram = Booster.freeRamMb(ctx); th = Booster.thermal(ctx); ping = Booster.ping(); delay(3000) }
+            while (true) {
+                t = Booster.batteryTemp(ctx); ram = Booster.freeRamMb(ctx); th = Booster.thermal(ctx); ping = Booster.ping()
+                delay(3000)
+            }
         }
     }
     Glass {
@@ -658,7 +1249,7 @@ fun Telemetry(ctx: Context, changed: () -> Unit = {}) {
             Tile("FREE RAM", "$ram MB", Cyan)
             Tile("PING", if (ping < 0) "--" else "$ping ms", if (ping in 0..80) Cyan else Crimson)
         }
-        val warn = PerfEngine.guard(ctx, t)   // Thermal & FPS Guard (battery > 42°C or Android THROTTLE)
+        val warn = PerfEngine.guard(ctx, t)
         if (warn != null) {
             Text(warn, color = Crimson, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
             if (PerfEngine.mode(ctx) != PerfMode.BALANCE) {

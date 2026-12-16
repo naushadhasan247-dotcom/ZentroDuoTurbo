@@ -3,13 +3,21 @@ package com.zentro.duoturbo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,135 +25,526 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlin.random.Random
 
 /** Joins [code] through the active backend and remembers it. done(null) = success. */
 private fun enter(c: Context, code: String, slot: String?, nick: String, wantToken: Boolean, done: (String?) -> Unit) {
     Backend.get(c).join(c, code, slot, nick, Ids.myZid(c), wantToken) { err, s ->
         if (err != null) return@join done(err)
-        Prefs.put(c, "room", code); Prefs.put(c, "nick", nick); Prefs.put(c, "slot", s ?: "a")
+        Prefs.put(c, "room", code)
+        Prefs.put(c, "nick", nick)
+        Prefs.put(c, "slot", s ?: "a")
+        saveRecentRoom(c, code, nick)
         Blocks.sync(c)
         done(null)
     }
 }
 
-/** Small bordered button used in lists. */
+private data class RecentRoom(val code: String, val label: String, val mode: Int)
+
+private fun saveRecentRoom(c: Context, code: String, nick: String) {
+    if (code.isBlank() || Ids.modeOf(code) == 2) return
+    val m = Ids.modeOf(code)
+    val label = if (m == 1) "Direct · ${Ids.peerOf(code, Ids.myZid(c))}" else "Room · $code"
+    val existing = loadRecentRooms(c).filter { it.code != code }
+    val updated = (listOf(RecentRoom(code, label, m)) + existing).take(10)
+    Prefs.put(c, "recent_rooms", updated.joinToString("\u001e") { "${it.code}\u001f${it.label}\u001f${it.mode}" })
+}
+
+private fun loadRecentRooms(c: Context): List<RecentRoom> {
+    val raw = Prefs.str(c, "recent_rooms")
+    if (raw.isBlank()) return emptyList()
+    return raw.split("\u001e").mapNotNull { row ->
+        val p = row.split("\u001f")
+        if (p.size >= 3 && p[0].isNotBlank()) RecentRoom(p[0], p[1], p[2].toIntOrNull() ?: 0) else null
+    }
+}
+
 @Composable
 fun MiniBtn(t: String, c: Color = Cyan, click: () -> Unit) {
     val s = RoundedCornerShape(12.dp)
-    Box(Modifier.clip(s).background(Brush.linearGradient(listOf(c.copy(alpha = 0.22f), c.copy(alpha = 0.08f))))
-        .border(1.dp, c.copy(alpha = 0.75f), s).clickable { click() }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+    Box(
+        Modifier.clip(s)
+            .background(Brush.linearGradient(listOf(c.copy(alpha = 0.22f), c.copy(alpha = 0.08f))))
+            .border(1.dp, c.copy(alpha = 0.75f), s)
+            .clickable { click() }
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
         Text(t, color = c, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
-fun DuoHub(ctx: Context) {
+fun ChatScreen(
+    ctx: Context,
+    roomCode: String,
+    onRoomChange: (String) -> Unit,
+    onGoRooms: () -> Unit
+) {
     fun toast(t: String) = Toast.makeText(ctx, t, Toast.LENGTH_SHORT).show()
-    val generation = Bk.rev                       // backend switched -> rebuild state
+    val generation = Bk.rev
     val be = remember(generation) { Backend.get(ctx) }
     val problem = be.configured(ctx)
-    var code by remember(generation) { mutableStateOf(Prefs.str(ctx, "room")) }
-    var mode by remember { mutableIntStateOf(Prefs.int(ctx, "mode", 0)) }
-    var input by remember { mutableStateOf("") }
-    var friend by remember { mutableStateOf("") }
-    var nick by remember { mutableStateOf(Prefs.str(ctx, "nick").ifBlank { "Duo" + Ids.myZid(ctx).takeLast(4) }) }
-    var busy by remember { mutableStateOf(false) }
     val myZid = remember { Ids.myZid(ctx) }
+    var nick by remember { mutableStateOf(Prefs.str(ctx, "nick").ifBlank { "Duo" + myZid.takeLast(4) }) }
+    var search by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var showDirectDialog by remember { mutableStateOf(false) }
+    var friendInput by remember { mutableStateOf("") }
 
     if (problem != null) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ZHeader("DUO HUB", "Chat, rooms and rings with your duo")
-            Glass(Crimson) { Title("DUO HUB · SETUP NEEDED", Crimson); Text(problem, color = Color.White, fontSize = 13.sp) }
-            HubExtras(ctx)
-        }
-        return
-    }
-
-    if (code.isBlank()) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ZHeader("DUO HUB", "Chat, rooms and rings with your duo")
-            Glass(Cyan) {
-                Seg(listOf("Secret Room", "Direct ID", "Open Lobby"), mode) { mode = it; Prefs.put(ctx, "mode", it) }
-                Spacer(Modifier.height(12.dp))
-                when (mode) {
-                    0 -> {
-                        Title("PAIR YOUR DUO")
-                        Field(input, "Secret code, e.g. DUO-7749") { input = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(12) }
-                        Field(nick, "Nickname") { nick = it.take(20) }
-                        Spacer(Modifier.height(8.dp))
-                        Neon(if (busy) "CONNECTING…" else "JOIN ROOM", Cyan) {
-                            if (busy) return@Neon
-                            if (input.length < 6 || nick.isBlank()) toast("Code (6+ characters) and nickname required")
-                            else if (input.startsWith("DM-")) toast("Codes starting with DM- are reserved for Direct ID")
-                            else { busy = true; enter(ctx, input, null, nick.trim(), true) { err -> busy = false; if (err == null) code = input else toast(err) } }
-                        }
-                    }
-                    1 -> {
-                        Title("MY ZENTRO ID")
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                            GradientText(myZid, 30.sp, ZAuroraGradient, modifier = Modifier.weight(1f))
-                            MiniBtn("COPY") {
-                                ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zentro ID", myZid)); toast("ID copied")
-                            }
-                        }
-                        Text("Permanent for this device. Share it with your friend; they enter yours, you enter theirs.", color = ZMuted, fontSize = 12.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Field(friend, "Friend's ID, e.g. ZT-4821") { friend = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(7) }
-                        Field(nick, "Nickname") { nick = it.take(20) }
-                        Spacer(Modifier.height(8.dp))
-                        Neon(if (busy) "CONNECTING…" else "START DIRECT CHAT", Cyan) {
-                            if (busy) return@Neon
-                            val fz = Ids.normalize(friend)
-                            if (fz == null) toast("Enter a valid ID like ZT-4821")
-                            else if (fz == myZid) toast("That's your own ID")
-                            else if (nick.isBlank()) toast("Nickname required")
-                            else {
-                                val dm = Ids.directCode(myZid, fz)
-                                busy = true
-                                enter(ctx, dm, myZid, nick.trim(), true) { err -> busy = false; if (err == null) { Prefs.put(ctx, "peer", fz); code = dm } else toast(err) }
-                            }
-                        }
-                    }
-                    else -> {
-                        Title("OPEN LOBBY")
-                        Text("A shared public room. Anyone can read and post, so don't share private info. Long-press a message to block someone.", color = ZMuted, fontSize = 12.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Field(nick, "Nickname") { nick = it.take(20) }
-                        Spacer(Modifier.height(8.dp))
-                        Neon(if (busy) "CONNECTING…" else "ENTER OPEN LOBBY", Cyan) {
-                            if (busy) return@Neon
-                            busy = true
-                            val n = nick.trim().ifBlank { "Duo" + myZid.takeLast(4) }
-                            enter(ctx, Ids.LOBBY, myZid, n, false) { err -> busy = false; if (err == null) code = Ids.LOBBY else toast(err) }
-                        }
-                    }
-                }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ZHeader("Chat", "Talk • Connect • Share")
+            Glass(Crimson) {
+                Title("CHAT · SETUP NEEDED", Crimson)
+                Spacer(Modifier.height(6.dp))
+                Text(problem, color = Color.White, fontSize = 13.sp)
             }
             HubExtras(ctx)
         }
         return
     }
 
-    LockGate(ctx) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            DuoSettings(ctx); FreeAndShare(ctx)
-            Chat(ctx, code) {
-                Backend.get(ctx).leave(code, Prefs.str(ctx, "slot", "a"))
-                Prefs.put(ctx, "room", ""); code = ""
+    if (roomCode.isNotBlank()) {
+        LockGate(ctx) {
+            Chat(ctx, roomCode) {
+                Backend.get(ctx).leave(roomCode, Prefs.str(ctx, "slot", "a"))
+                Prefs.put(ctx, "room", "")
+                onRoomChange("")
+            }
+        }
+        return
+    }
+
+    val recents = remember(roomCode, generation) { loadRecentRooms(ctx) }
+    val directTarget = Ids.normalize(search)
+    val filteredRecents = recents.filter {
+        search.isBlank() || it.code.contains(search, true) || it.label.contains(search, true)
+    }
+
+    val ringPalettes = remember {
+        listOf(
+            Brush.linearGradient(listOf(ZOrange, ZPink)),
+            Brush.linearGradient(listOf(Cyan, ZBlue)),
+            Brush.linearGradient(listOf(ZPink, ZViolet)),
+            Brush.linearGradient(listOf(ZGold, ZOrange))
+        )
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ZBubble(38.dp, "💬")
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                GradientText("Chat", 21.sp, ZNeonGradient, 1.sp)
+                Text("Talk • Connect • Share", color = ZMuted, fontSize = 11.sp)
+            }
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .background(ZNeonGradient)
+                    .clickable { showDirectDialog = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Field(search, "Search by ID (e.g. ZT-4821) or room") {
+            search = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' || ch == ' ' }.take(16)
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(ZGreen.copy(alpha = 0.12f))
+                .border(1.dp, ZGreen.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(ZGreen))
+            Spacer(Modifier.width(8.dp))
+            Text("My ID: $myZid  •  ${Backend.kind(ctx).replaceFirstChar { it.uppercase() }} Ready", color = ZGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (directTarget != null && directTarget != myZid) {
+                item {
+                    DmListRow(
+                        title = "Start Direct Chat · $directTarget",
+                        sub = if (busy) "Connecting…" else "Tap to connect with $directTarget",
+                        badge = "NEW",
+                        ringBrush = ringPalettes[0],
+                        online = true
+                    ) {
+                        if (!busy) {
+                            val dm = Ids.directCode(myZid, directTarget)
+                            busy = true
+                            enter(ctx, dm, myZid, nick.trim().ifBlank { "Duo" + myZid.takeLast(4) }, true) { err ->
+                                busy = false
+                                if (err == null) {
+                                    Prefs.put(ctx, "peer", directTarget)
+                                    onRoomChange(dm)
+                                } else toast(err)
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(filteredRecents, key = { it.code }) { r ->
+                val ring = ringPalettes[(r.code.hashCode() and 0x7FFFFFFF) % ringPalettes.size]
+                val isDirect = r.mode == 1
+                DmListRow(
+                    title = r.label,
+                    sub = if (isDirect) "Direct ID • Tap to resume" else "Secret Room • ${r.code}",
+                    badge = if (isDirect) "DM" else "ROOM",
+                    ringBrush = ring,
+                    online = null
+                ) {
+                    if (!busy) {
+                        busy = true
+                        val slot = if (isDirect) myZid else null
+                        enter(ctx, r.code, slot, nick.trim().ifBlank { "Duo" + myZid.takeLast(4) }, true) { err ->
+                            busy = false
+                            if (err == null) onRoomChange(r.code) else toast(err)
+                        }
+                    }
+                }
+            }
+
+            if (search.isBlank() || "OPEN LOBBY".contains(search, true)) {
+                item {
+                    DmListRow(
+                        title = "Open Lobby",
+                        sub = "Shared public room • Real-time chat",
+                        badge = "PUBLIC",
+                        ringBrush = ZAuroraGradient,
+                        online = true
+                    ) {
+                        if (!busy) {
+                            busy = true
+                            enter(ctx, Ids.LOBBY, myZid, nick.trim().ifBlank { "Duo" + myZid.takeLast(4) }, false) { err ->
+                                busy = false
+                                if (err == null) onRoomChange(Ids.LOBBY) else toast(err)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filteredRecents.isEmpty() && directTarget == null) {
+                item {
+                    Glass(Cyan) {
+                        Text(
+                            "No saved chats yet. Enter a friend's ZT-XXXX ID above, tap + to start a Direct Chat, or create/join a Secret Room in Rooms.",
+                            color = ZMuted,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Neon("OPEN ROOMS TAB", Cyan, false) { onGoRooms() }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDirectDialog) {
+        AlertDialog(
+            onDismissRequest = { showDirectDialog = false },
+            title = { Text("Start Direct Chat") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your Zentro ID: $myZid", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Field(friendInput, "Friend's ID, e.g. ZT-4821") {
+                        friendInput = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(7)
+                    }
+                    Field(nick, "Your Nickname") { nick = it.take(20) }
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    val fz = Ids.normalize(friendInput)
+                    if (fz == null) toast("Enter a valid ID like ZT-4821")
+                    else if (fz == myZid) toast("That's your own ID")
+                    else if (!busy) {
+                        val dm = Ids.directCode(myZid, fz)
+                        busy = true
+                        enter(ctx, dm, myZid, nick.trim().ifBlank { "Duo" + myZid.takeLast(4) }, true) { err ->
+                            busy = false
+                            if (err == null) {
+                                Prefs.put(ctx, "peer", fz)
+                                showDirectDialog = false
+                                onRoomChange(dm)
+                            } else toast(err)
+                        }
+                    }
+                }) { Text(if (busy) "Connecting…" else "Connect") }
+            },
+            dismissButton = { TextButton({ showDirectDialog = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun DmListRow(
+    title: String,
+    sub: String,
+    badge: String,
+    ringBrush: Brush,
+    online: Boolean?,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(ZGlassGradient)
+            .border(1.dp, Color(0x33FFFFFF), shape)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ZRingAvatar(title, size = 48.dp, ringBrush = ringBrush, online = online)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = ZMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier.clip(RoundedCornerShape(10.dp))
+                .background(ZPink.copy(alpha = 0.18f))
+                .border(1.dp, ZPink.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Text(badge, color = ZPink, fontSize = 10.sp, fontWeight = FontWeight.Black)
+        }
+    }
+}
+
+@Composable
+fun RoomsScreen(
+    ctx: Context,
+    activeRoom: String,
+    onJoined: (String) -> Unit,
+    onLeft: () -> Unit
+) {
+    fun toast(t: String) = Toast.makeText(ctx, t, Toast.LENGTH_SHORT).show()
+    val generation = Bk.rev
+    val be = remember(generation) { Backend.get(ctx) }
+    val problem = be.configured(ctx)
+    val myZid = remember { Ids.myZid(ctx) }
+
+    var input by remember(activeRoom) {
+        mutableStateOf(if (activeRoom.isNotBlank() && Ids.modeOf(activeRoom) == 0) activeRoom else "")
+    }
+    var friend by remember { mutableStateOf("") }
+    var nick by remember { mutableStateOf(Prefs.str(ctx, "nick").ifBlank { "Duo" + myZid.takeLast(4) }) }
+    var busy by remember { mutableStateOf(false) }
+
+    if (problem != null) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ZHeader("Rooms", "Join • Create • Play")
+            Glass(Crimson) {
+                Title("ROOMS · SETUP NEEDED", Crimson)
+                Text(problem, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            BackendPanel(ctx)
+        }
+        return
+    }
+
+    val recents = remember(activeRoom, generation) { loadRecentRooms(ctx) }
+
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ZBubble(38.dp, "👥")
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                GradientText("Rooms", 21.sp, ZNeonGradient, 1.sp)
+                Text("Join • Create • Play", color = ZMuted, fontSize = 11.sp)
+            }
+            MiniBtn("New Code", ZGold) {
+                input = "DUO-${Random.nextInt(1000, 9999)}"
+            }
+        }
+
+        Glass(ZPink) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                ZBubble(48.dp, "♛", golden = true)
+                Spacer(Modifier.height(8.dp))
+                Text("Room Code", color = ZMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (activeRoom.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    GradientText(activeRoom, 26.sp, ZAuroraGradient, 2.sp)
+                    Text("Currently Active Room", color = ZGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(10.dp))
+                Field(input, "Secret code, e.g. DUO-7749") {
+                    input = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(12)
+                }
+                Spacer(Modifier.height(8.dp))
+                Field(nick, "Nickname") { nick = it.take(20) }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Neon(if (busy) "Joining…" else "Join Room", ZOrange, true, Modifier.weight(1f)) {
+                        if (busy) return@Neon
+                        val c = input.trim()
+                        if (c.length < 6 || nick.isBlank()) toast("Code (6+ characters) and nickname required")
+                        else if (c.startsWith("DM-")) toast("Codes starting with DM- are reserved for Direct ID")
+                        else {
+                            busy = true
+                            enter(ctx, c, null, nick.trim(), true) { err ->
+                                busy = false
+                                if (err == null) onJoined(c) else toast(err)
+                            }
+                        }
+                    }
+                    Neon("Share", ZBlue, false, Modifier.weight(1f)) {
+                        val shareCode = input.trim().ifBlank { activeRoom.ifBlank { myZid } }
+                        val msg = "Join my Zentro Duo Turbo room: $shareCode"
+                        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Room Code", shareCode))
+                        Toast.makeText(ctx, "Copied $shareCode", Toast.LENGTH_SHORT).show()
+                        ctx.startActivity(
+                            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Share Room")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+            }
+        }
+
+        Glass(Cyan) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Title("DIRECT ID CONNECT")
+                    Text("My ID: $myZid", color = ZGold, fontSize = 15.sp, fontWeight = FontWeight.Black)
+                }
+                MiniBtn("Copy", Cyan) {
+                    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zentro ID", myZid))
+                    toast("ID copied")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Field(friend, "Friend's ID, e.g. ZT-4821") {
+                friend = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(7)
+            }
+            Spacer(Modifier.height(8.dp))
+            Neon(if (busy) "Connecting…" else "Start Direct Chat", Cyan, false) {
+                if (busy) return@Neon
+                val fz = Ids.normalize(friend)
+                if (fz == null) toast("Enter a valid ID like ZT-4821")
+                else if (fz == myZid) toast("That's your own ID")
+                else if (nick.isBlank()) toast("Nickname required")
+                else {
+                    val dm = Ids.directCode(myZid, fz)
+                    busy = true
+                    enter(ctx, dm, myZid, nick.trim(), true) { err ->
+                        busy = false
+                        if (err == null) {
+                            Prefs.put(ctx, "peer", fz)
+                            onJoined(dm)
+                        } else toast(err)
+                    }
+                }
+            }
+        }
+
+        if (activeRoom.isNotBlank() || recents.isNotEmpty()) {
+            Glass(ZBlue) {
+                Title("ACTIVE & RECENT ROOMS", ZGold)
+                Spacer(Modifier.height(8.dp))
+                if (activeRoom.isNotBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(ZGreen))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(activeRoom, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Active session", color = ZGreen, fontSize = 11.sp)
+                        }
+                        MiniBtn("Open", Cyan) { onJoined(activeRoom) }
+                        Spacer(Modifier.width(6.dp))
+                        MiniBtn("Leave", Crimson) {
+                            Backend.get(ctx).leave(activeRoom, Prefs.str(ctx, "slot", "a"))
+                            Prefs.put(ctx, "room", "")
+                            onLeft()
+                        }
+                    }
+                }
+                recents.filter { it.code != activeRoom }.forEach { r ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ZRingAvatar(r.label, size = 38.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(r.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(r.code, color = ZMuted, fontSize = 11.sp)
+                        }
+                        MiniBtn("Join", ZViolet) {
+                            if (!busy) {
+                                busy = true
+                                val slot = if (r.mode == 1) myZid else null
+                                enter(ctx, r.code, slot, nick.trim().ifBlank { "Duo" + myZid.takeLast(4) }, true) { err ->
+                                    busy = false
+                                    if (err == null) onJoined(r.code) else toast(err)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Neon(if (busy) "Connecting…" else "⚡ Open Lobby", ZOrange, true) {
+            if (busy) return@Neon
+            busy = true
+            val n = nick.trim().ifBlank { "Duo" + myZid.takeLast(4) }
+            enter(ctx, Ids.LOBBY, myZid, n, false) { err ->
+                busy = false
+                if (err == null) onJoined(Ids.LOBBY) else toast(err)
             }
         }
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Backend Engine + Blocked Users (shown in the hub before joining and inside Duo Settings)
-// ---------------------------------------------------------------------------------------------
 @Composable
-fun HubExtras(ctx: Context) { BackendPanel(ctx); BlockedUsers(ctx) }
+fun DuoHub(ctx: Context) {
+    var code by remember(Bk.rev) { mutableStateOf(Prefs.str(ctx, "room")) }
+    ChatScreen(ctx, code, onRoomChange = { code = it }, onGoRooms = {})
+}
+
+@Composable
+fun HubExtras(ctx: Context) {
+    BackendPanel(ctx)
+    BlockedUsers(ctx)
+}
 
 @Composable
 fun BackendPanel(ctx: Context) {
@@ -163,7 +562,7 @@ fun BackendPanel(ctx: Context) {
             val k = if (i == 1) "appwrite" else "firebase"
             if (k != kind) {
                 kind = k; status = ""
-                Prefs.put(ctx, "backend", k); Prefs.put(ctx, "room", "")   // rooms don't carry over between clouds
+                Prefs.put(ctx, "backend", k); Prefs.put(ctx, "room", "")
                 Bk.rev++
                 Toast.makeText(ctx, "Switched to ${if (i == 1) "Appwrite" else "Firebase"}. Join a room again.", Toast.LENGTH_SHORT).show()
             }
@@ -201,12 +600,11 @@ fun BlockedUsers(ctx: Context) {
     }
 }
 
-/** High-priority data messages arrive here even when the app is closed (Firebase backend). */
 class DuoMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(m: RemoteMessage) {
         val code = Prefs.str(this, "room")
-        if (code.isBlank() || Ids.modeOf(code) == 2 || m.data["code"] != code) return          // never act on Open Lobby traffic
-        if (Blocks.has(this, m.data["fromZid"] ?: "")) return                                   // blocked users can't ring, wake or talk
+        if (code.isBlank() || Ids.modeOf(code) == 2 || m.data["code"] != code) return
+        if (Blocks.has(this, m.data["fromZid"] ?: "")) return
         val id = m.data["id"]
         if (m.data["type"] == "voice" && id != null && Prefs.bool(this, "walkie", false))
             runCatching { androidx.core.content.ContextCompat.startForegroundService(this, android.content.Intent(this, WalkieService::class.java).putExtra("id", id)) }

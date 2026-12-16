@@ -1,3 +1,4 @@
+// File: Perf.kt
 package com.zentro.duoturbo
 
 import android.app.Activity
@@ -23,19 +24,25 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -90,13 +97,11 @@ object PerfEngine {
         if (pkg.isNotBlank()) Prefs.put(c, "g_${pkg}_mode", m.ordinal)
     }
 
-    // ---------- display ----------
     private fun display(c: Context): Display? =
         c.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
 
     fun currentHz(c: Context): Int = display(c)?.refreshRate?.roundToInt() ?: 0
 
-    /** Best display mode (same resolution) for the tier: Balance <=90Hz, High <=120Hz, Ultra = highest. */
     fun targetMode(c: Context, m: PerfMode): Display.Mode? {
         val d = display(c) ?: return null
         val cur = d.mode
@@ -110,15 +115,12 @@ object PerfEngine {
         }
     }
 
-    /** Android only lets an app steer the refresh rate of its OWN visible windows (the sidebar overlay does the same in-game). */
     fun hint(w: Window, m: Display.Mode) {
         val lp = w.attributes
         lp.preferredDisplayModeId = m.modeId; lp.preferredRefreshRate = m.refreshRate
         w.attributes = lp
     }
 
-    // ---------- thermals ----------
-    /** Best-effort SoC temperature; many phones block /sys/class/thermal for apps, then this is null. */
     fun cpuTemp(): Float? = runCatching {
         val zones = File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") } ?: return@runCatching null
         zones.mapNotNull { z ->
@@ -130,14 +132,12 @@ object PerfEngine {
         }.maxOrNull()
     }.getOrNull()
 
-    /** Thermal & FPS guard text, or null when all is fine. */
     fun guard(c: Context, temp: Float = Booster.batteryTemp(c)): String? = when {
         temp > HOT_C -> "⚠ Battery %.1f°C — thermal throttling can cause lag. Switch to Balance Mode to cool down.".format(temp)
         Booster.thermal(c) == "THROTTLE" -> "⚠ Android is thermal-throttling this phone. Switch to Balance Mode."
         else -> null
     }
 
-    // ---------- memory ----------
     @Suppress("DEPRECATION")
     private fun trim(c: Context, deep: Boolean) {
         val level = if (deep) ComponentCallbacks2.TRIM_MEMORY_COMPLETE else ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
@@ -171,11 +171,10 @@ object PerfEngine {
         return n
     }
 
-    // ---------- brightness / audio / DND ----------
     private fun lockBrightness(c: Context, pkg: String): Boolean {
         if (!Settings.System.canWrite(c)) return false
         val r = c.contentResolver
-        if (!Prefs.bool(c, "perf_br_locked", false)) {   // remember the user's own setting so Balance/High can give it back
+        if (!Prefs.bool(c, "perf_br_locked", false)) {
             Prefs.put(c, "perf_prev_bmode", Settings.System.getInt(r, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL))
             Prefs.put(c, "perf_prev_blevel", Settings.System.getInt(r, Settings.System.SCREEN_BRIGHTNESS, 128))
             Prefs.put(c, "perf_br_locked", true)
@@ -197,14 +196,9 @@ object PerfEngine {
     private fun audioClarity(c: Context) {
         val am = c.getSystemService(AudioManager::class.java) ?: return
         runCatching { if (am.isStreamMute(AudioManager.STREAM_MUSIC)) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
-        Booster.musicVol(c, 0.8f)   // 80%: loud and clear, below the speaker's distortion zone
+        Booster.musicVol(c, 0.8f)
     }
 
-    // ---------- the one-tap engine ----------
-    /**
-     * Applies a tier. Call from the main thread (the display hint touches [act]'s window).
-     * Takes ~0.6s because freed RAM is measured after the kills have settled.
-     */
     suspend fun run(c: Context, m: PerfMode, pkg: String, act: Activity? = null): BoostReport {
         val app = c.applicationContext
         val before = Booster.freeRamMb(app)
@@ -244,37 +238,41 @@ object PerfEngine {
         val target = targetMode(app, m)
         if (act != null && target != null) { hint(act.window, target); done += "Display → ${target.refreshRate.roundToInt()} Hz" }
 
-        delay(600)   // let the system finish killing, then measure what was really freed
+        delay(600)
         val freed = (Booster.freeRamMb(app) - before).coerceAtLeast(0)
         return BoostReport(m, freed, killed, Booster.batteryTemp(app), cpuTemp(), currentHz(app),
             target?.refreshRate?.roundToInt() ?: 0, done, skipped)
     }
 }
 
-// ================= UI =================
+// ================= Neon Glass + 3D Bubble UI =================
 
-/** Glowing 3-way mode switcher. */
 @Composable
 fun PerfSwitcher(sel: PerfMode, pick: (PerfMode) -> Unit) {
     val h = LocalHapticFeedback.current
     val pulse by rememberInfiniteTransition(label = "glow").animateFloat(
-        0.45f, 1f, infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "glowA")
+        0.45f, 1f, infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "glowA"
+    )
     val shape = RoundedCornerShape(14.dp)
-    Row(Modifier.fillMaxWidth().background(Color(0x66070A18), RoundedCornerShape(18.dp))
-        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp)).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(
+        Modifier.fillMaxWidth().background(Color(0x66070A18), RoundedCornerShape(18.dp))
+            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp)).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         PerfMode.entries.forEach { m ->
             val on = m == sel
             val bg by animateColorAsState(if (on) m.color else Color.Transparent, label = "segBg")
-            Box(Modifier.weight(1f)
-                .then(if (on) Modifier.shadow(16.dp, shape, ambientColor = m.color, spotColor = m.color) else Modifier)
-                .background(bg, shape)
-                .then(if (on) Modifier.background(Brush.verticalGradient(0f to Color(0x55FFFFFF), 0.5f to Color.Transparent), shape) else Modifier)   // glossy bubble sheen
-                .border(if (on) 1.5.dp else 1.dp, m.color.copy(alpha = if (on) pulse else 0.35f), shape)
-                .clickable { h.performHapticFeedback(HapticFeedbackType.LongPress); pick(m) }
-                .padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
-                Text(m.label.uppercase(), color = if (on) Obsidian else m.color, fontWeight = FontWeight.Black,
-                    fontSize = 12.sp, letterSpacing = 1.sp)
+            Box(
+                Modifier.weight(1f)
+                    .then(if (on) Modifier.shadow(16.dp, shape, ambientColor = m.color, spotColor = m.color) else Modifier)
+                    .background(bg, shape)
+                    .then(if (on) Modifier.background(Brush.verticalGradient(0f to Color(0x55FFFFFF), 0.5f to Color.Transparent), shape) else Modifier)
+                    .border(if (on) 1.5.dp else 1.dp, m.color.copy(alpha = if (on) pulse else 0.35f), shape)
+                    .clickable { h.performHapticFeedback(HapticFeedbackType.LongPress); pick(m) }
+                    .padding(vertical = 13.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(m.label.uppercase(), color = if (on) Obsidian else m.color, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 1.sp)
             }
         }
     }
@@ -283,14 +281,19 @@ fun PerfSwitcher(sel: PerfMode, pick: (PerfMode) -> Unit) {
 @Composable
 fun PerfModeInfo(m: PerfMode) {
     val s = RoundedCornerShape(18.dp)
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp).background(Brush.linearGradient(listOf(m.color.copy(alpha = 0.16f), m.color.copy(alpha = 0.04f))), s)
-        .border(1.dp, m.color.copy(alpha = 0.4f), s).padding(12.dp)) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 10.dp)
+            .clip(s)
+            .background(ZGlassGradient)
+            .border(1.dp, Brush.linearGradient(listOf(m.color.copy(alpha = 0.7f), ZPink.copy(alpha = 0.25f))), s)
+            .padding(12.dp)
+    ) {
         Text("${m.label.uppercase()} MODE · ${m.tagline}", color = m.color, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         m.bullets.forEach { Text("• $it", color = Color(0xCCFFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp)) }
     }
 }
 
-/** The ~1.5 s "Deep Boost & Lag Fix" animation. Runs the real engine, then calls [onDone] with the measured report. */
+/** The ~1.5 s "Deep Boost & Lag Fix" Neon-Glass popup. Runs the real engine, then calls [onDone] with the measured report. */
 @Composable
 fun BoostDialog(mode: PerfMode, pkg: String, act: Activity?, onDone: (BoostReport) -> Unit) {
     val ctx = LocalContext.current.applicationContext
@@ -307,7 +310,9 @@ fun BoostDialog(mode: PerfMode, pkg: String, act: Activity?, onDone: (BoostRepor
         launch {
             while (job.isActive) {
                 delay(200)
-                freed = (Booster.freeRamMb(ctx) - before).coerceAtLeast(0); temp = Booster.batteryTemp(ctx); hz = PerfEngine.currentHz(ctx)
+                freed = (Booster.freeRamMb(ctx) - before).coerceAtLeast(0)
+                temp = Booster.batteryTemp(ctx)
+                hz = PerfEngine.currentHz(ctx)
             }
         }
         progress.animateTo(1f, tween(1500, easing = LinearEasing))
@@ -317,34 +322,66 @@ fun BoostDialog(mode: PerfMode, pkg: String, act: Activity?, onDone: (BoostRepor
         cb(r)
     }
 
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(26.dp)
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        Column(Modifier.fillMaxWidth().shadow(24.dp, shape, ambientColor = mode.color, spotColor = mode.color)
-            .background(ZSurfaceDeep, shape).border(1.5.dp, Brush.linearGradient(listOf(mode.color, ZViolet, ZBlue)), shape).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${mode.label.uppercase()} MODE", color = mode.color, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-            Text(if (report == null) "DEEP BOOST & LAG FIX…" else "OPTIMIZED ✓", color = Color(0xCCFFFFFF), fontSize = 12.sp,
-                letterSpacing = 2.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
-            Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(progress = { progress.value }, modifier = Modifier.size(112.dp),
-                    color = mode.color, trackColor = Color(0x22FFFFFF), strokeWidth = 8.dp)
-                Text("${(progress.value * 100).toInt()}%", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Column(
+            Modifier.fillMaxWidth()
+                .shadow(24.dp, shape, ambientColor = mode.color, spotColor = ZPink)
+                .clip(shape)
+                .background(ZGlassGradient)
+                .border(1.5.dp, Brush.linearGradient(listOf(mode.color, ZPink, ZBlue)), shape)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ZBubble(50.dp, "🚀", golden = mode == PerfMode.HIGH)
+            Spacer(Modifier.height(10.dp))
+            Text("${mode.label.uppercase()} MODE", color = mode.color, fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+            Text(
+                if (report == null) "DEEP BOOST & LAG FIX…" else "OPTIMIZED ✓",
+                color = Color(0xCCFFFFFF), fontSize = 11.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
+            )
+
+            Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val w = 10.dp.toPx(); val inset = w / 2f + 2.dp.toPx()
+                    val sz = Size(size.width - inset * 2, size.height - inset * 2)
+                    drawArc(Color(0x22FFFFFF), 0f, 360f, false, Offset(inset, inset), sz, style = Stroke(w))
+                    if (progress.value > 0f) {
+                        rotate(-90f) {
+                            drawArc(
+                                Brush.sweepGradient(listOf(ZOrange, mode.color, ZPink, Cyan, ZOrange)),
+                                0f, 360f * progress.value, false, Offset(inset, inset), sz,
+                                style = Stroke(w, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                }
+                GradientText("${(progress.value * 100).toInt()}%", 24.sp, ZAuroraGradient)
             }
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth()) {
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0x55070A18))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
+                    .padding(vertical = 10.dp, horizontal = 8.dp)
+            ) {
                 Tile("FREED RAM", "+$freed MB", mode.color)
                 Tile("BATTERY", "%.1f°C".format(temp), if (temp > PerfEngine.HOT_C) Crimson else mode.color)
                 Tile("REFRESH", "$hz Hz", mode.color)
             }
             report?.let { r ->
-                r.cpuC?.let { Text("SoC %.0f°C".format(it), color = Color(0x99FFFFFF), fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp)) }
+                r.cpuC?.let { Text("SoC %.0f°C".format(it), color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp)) }
                 Spacer(Modifier.height(8.dp))
                 (r.done + r.skipped.map { "– $it" }).forEach {
-                    Text(if (it.startsWith("–")) it else "✓ $it", color = if (it.startsWith("–")) Color(0x88FFFFFF) else Color(0xCCFFFFFF), fontSize = 11.sp)
+                    Text(if (it.startsWith("–")) it else "✓ $it", color = if (it.startsWith("–")) ZMuted else ZWhite, fontSize = 11.sp)
                 }
                 if (temp > PerfEngine.HOT_C && mode != PerfMode.BALANCE)
-                    Text("⚠ Phone is hot. Balance Mode will prevent thermal-throttling lag.", color = Crimson, fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                    Text(
+                        "⚠ Phone is hot. Balance Mode will prevent thermal-throttling lag.",
+                        color = Crimson, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp)
+                    )
             }
         }
     }
