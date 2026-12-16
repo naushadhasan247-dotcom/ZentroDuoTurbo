@@ -27,7 +27,7 @@ jobs:
       - name: Generate Keystore if Not Cached
         if: steps.cache-keystore.outputs.cache-hit != 'true'
         run: |
-          keytool -genkeypair -v -keystore zentro-release.jks -alias ${{ secrets.KEY_ALIAS }} -keyalg RSA -keysize 2048 -validity 10000 -storepass ${{ secrets.STORE_PASS }} -keypass ${{ secrets.KEY_PASS }} -dname "CN=ZentroDuo, OU=Dev, O=Zentro, L=India, S=JH, C=IN"
+          keytool -genkeypair -v -keystore zentro-release.jks -alias zentrokey -keyalg RSA -keysize 2048 -validity 10000 -storepass Zentro@1234 -keypass Zentro@1234 -dname "CN=ZentroDuo, OU=Dev, O=Zentro, L=India, S=JH, C=IN"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -38,7 +38,7 @@ jobs:
           BUILD_TOOLS=$(find $ANDROID_HOME/build-tools -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
           UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           $BUILD_TOOLS/zipalign -v -p 4 "$UNSIGNED_APK" app-aligned.apk
-          $BUILD_TOOLS/apksigner sign --ks zentro-release.jks --ks-key-alias ${{ secrets.KEY_ALIAS }} --ks-pass pass:${{ secrets.STORE_PASS }} --key-pass pass:${{ secrets.KEY_PASS }} --out ZentroDuoTurbo-V13-Signed-Release.apk app-aligned.apk
+          $BUILD_TOOLS/apksigner sign --ks zentro-release.jks --ks-key-alias zentrokey --ks-pass pass:Zentro@1234 --key-pass pass:Zentro@1234 --out ZentroDuoTurbo-V13-Signed-Release.apk app-aligned.apk
 
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
