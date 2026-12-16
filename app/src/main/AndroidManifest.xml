@@ -29,7 +29,7 @@
 
     <queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>
 
-    <application android:label="Zentro Duo Turbo" android:allowBackup="false"
+    <application android:label="Zentro Duo Turbo" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity android:name=".MainActivity" android:exported="true">
