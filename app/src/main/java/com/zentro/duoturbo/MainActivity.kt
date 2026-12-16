@@ -762,9 +762,6 @@ private fun DrawScope.drawNavIcon(i: Int, c: Color) {
 }
 
 @Composable
-
-
-@Composable
 fun SettingsNavRow(title: String, sub: String, accent: Color, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     Row(
@@ -884,13 +881,6 @@ fun zSwitchColors() = SwitchDefaults.colors(
     checkedBorderColor = Color.Transparent, uncheckedTrackColor = Color(0x33FFFFFF), uncheckedThumbColor = ZMuted,
     uncheckedBorderColor = Color(0x44FFFFFF)
 )
-
-@Composable
-fun ZSwitchRow(label: String, v: Boolean, on: (Boolean) -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Switch(v, on, colors = zSwitchColors())
-    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

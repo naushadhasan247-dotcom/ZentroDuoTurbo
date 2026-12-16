@@ -249,24 +249,6 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsNavRow(title: String, sub: String, accent: Color, onClick: () -> Unit) {
-    Glass(accent) {
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(2.dp))
-                Text(sub, color = ZMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text("›", color = accent, fontSize = 22.sp, fontWeight = FontWeight.Black)
-        }
-    }
-}
-
-@Composable
 private fun SettingsBackHeader(title: String, sub: String, onBack: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
@@ -278,17 +260,5 @@ private fun SettingsBackHeader(title: String, sub: String, onBack: () -> Unit) {
             Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black)
             Text(sub, color = ZMuted, fontSize = 11.sp)
         }
-    }
-}
-
-@Composable
-fun ProfileInfoRow(label: String, value: String, valueColor: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = ZMuted, fontSize = 12.sp)
-        Text(value, color = valueColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
