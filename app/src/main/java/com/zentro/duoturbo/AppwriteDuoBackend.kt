@@ -52,7 +52,7 @@ class AppwriteDuoBackend(private val app: Context, private val cfg: AwCfg) : Duo
     }
 
     /** Subscribe to every change in the collection; returns a function that stops listening. */
-    private fun subscribe(f: (payload: Map<*, *>, events: Collection<String>) -> Unit): () -> Unit {
+    private fun subscribe(f: (payload: Map<*, *>, events: List<String>) -> Unit): () -> Unit {
         val s = realtime.subscribe("databases.${cfg.db}.collections.${cfg.col}.documents") { ev ->
             (ev.payload as? Map<*, *>)?.let { f(it, ev.events) }
         }
