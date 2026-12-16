@@ -99,7 +99,7 @@ class OverlayService : Service() {
             if (on) intArrayOf(Color.parseColor("#FFFFA52F"), Color.parseColor("#FFFF35B8"), Color.parseColor("#FF743BFF"))
             else intArrayOf(Color.parseColor("#AA101329"), Color.parseColor("#CC070A18"))).apply {
             cornerRadius = dp(13).toFloat()
-            setStroke(dp(1), if (on) Color.WHITE else (m.argb and 0x00FFFFFF) or 0x88000000)
+            setStroke(dp(1), if (on) Color.WHITE else (m.argb and 0x00FFFFFF) or 0x88000000.toInt())
         }
         tv.setTextColor(if (on) Color.WHITE else m.argb)
         tv.elevation = if (on) dp(9).toFloat() else dp(2).toFloat()
