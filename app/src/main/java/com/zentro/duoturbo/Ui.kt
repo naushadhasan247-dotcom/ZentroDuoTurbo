@@ -339,6 +339,32 @@ fun ZSwitchRow(label: String, v: Boolean, on: (Boolean) -> Unit) {
     }
 }
 
+/** Same as ZSwitchRow but with its own accent colour and a small status dot. */
+@Composable
+fun ZSwitchRowC(label: String, v: Boolean, accent: Color, on: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (v) accent else ZMuted.copy(alpha = 0.4f)))
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = ZWhite, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(
+            checked = v,
+            onCheckedChange = on,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = accent,
+                checkedBorderColor = accent,
+                uncheckedThumbColor = ZMuted,
+                uncheckedTrackColor = ZSurfaceDeep,
+                uncheckedBorderColor = Color(0x44FFFFFF)
+            )
+        )
+    }
+}
+
 @Composable
 fun Tile(label: String, value: String, color: Color = Cyan, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(16.dp)

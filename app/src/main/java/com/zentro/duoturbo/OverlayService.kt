@@ -2,6 +2,8 @@ package com.zentro.duoturbo
 
 import android.app.*
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.content.res.ColorStateList
 import android.content.pm.ServiceInfo
 import android.graphics.Color
@@ -32,6 +34,7 @@ import kotlinx.coroutines.launch
 class OverlayService : Service() {
     private var root: LinearLayout? = null
     private var hzTv: TextView? = null
+    private var batTv: TextView? = null
     private var tempTv: TextView? = null
     private var dndOn = false
     private val h = Handler(Looper.getMainLooper())
@@ -63,6 +66,10 @@ class OverlayService : Service() {
             hzTv?.setTextColor(if (cur != PerfMode.BALANCE && targetHz > 0 && hz < targetHz - 5) Color.parseColor("#FFA52F") else Color.parseColor("#39DFFF"))
             val t = Booster.batteryTemp(this@OverlayService)
             tempTv?.text = "%.1f°C %s".format(t, Booster.thermal(this@OverlayService))
+            val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val bl = bi?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val bs = bi?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            batTv?.text = if (bl >= 0 && bs > 0) "BAT ${bl * 100 / bs}%" else "BAT --%"
             guard(t)
             h.postDelayed(this, 2000)
         }
@@ -131,16 +138,18 @@ class OverlayService : Service() {
     /** Thin, translucent pill hugging the screen edge; the touch area is a bit wider than what is drawn. */
     private fun handleDrawable(): android.graphics.drawable.Drawable {
         val pill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor("#FFFFD36B"), Color.parseColor("#FFFF35B8"), Color.parseColor("#FF286BFF"))).apply {
-            cornerRadius = dp(8).toFloat()
-            setStroke(dp(1), Color.WHITE)        }
-        val gap = dp(11)
+            intArrayOf(Color.parseColor("#FF39DFFF"), Color.parseColor("#FF743BFF"), Color.parseColor("#FFFF35B8"), Color.parseColor("#FFFFA52F"))).apply {
+            cornerRadius = dp(2).toFloat()
+        }
+        val gap = dp(13)
         return android.graphics.drawable.InsetDrawable(pill, if (sideRight) gap else 0, 0, if (sideRight) 0 else gap, 0)
     }
 
     private fun openPanel() {
         val w = root ?: return
         w.visibility = View.VISIBLE; handleView?.visibility = View.GONE
+        w.translationX = if (sideRight) dp(160).toFloat() else -dp(160).toFloat()
+        w.animate().translationX(0f).setDuration(220).start()
         h.removeCallbacks(autoClose); h.postDelayed(autoClose, 12_000)
     }
 
@@ -165,7 +174,7 @@ class OverlayService : Service() {
 
     private fun buildHandle() {
         val wm = getSystemService(WindowManager::class.java)
-        val hp = WindowManager.LayoutParams(dp(16), dp(90), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        val hp = WindowManager.LayoutParams(dp(16), dp(72), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply { gravity = edgeGravity(); y = Prefs.int(this@OverlayService, "ovl_y", 0) }
         val v = View(this)
@@ -251,8 +260,9 @@ class OverlayService : Service() {
         val cyan = Color.parseColor("#39DFFF"); val red = Color.parseColor("#FF426E")
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         hzTv = chip("-- Hz", cyan) {}; tempTv = chip("--°C", red) {}
-        body.addView(hzTv); body.addView(tempTv)
-        val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(dp(138), -2) }
+        batTv = chip("BAT --%", Color.parseColor("#49F5B8")) {}
+        body.addView(hzTv); body.addView(tempTv); body.addView(batTv)
+        val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(dp(124), -2) }
         PerfMode.entries.forEach { m ->
             val tv = TextView(this).apply {
                 text = m.short; textSize = 10f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
@@ -263,11 +273,11 @@ class OverlayService : Service() {
         }
         body.addView(modes)
         statusTv = TextView(this).apply { text = "MODE: ${PerfEngine.mode(this@OverlayService).label.uppercase()}"; setTextColor(Color.WHITE); textSize = 10f; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(138), -2) }
+            layoutParams = LinearLayout.LayoutParams(dp(124), -2) }
         body.addView(statusTv)
         guardTv = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 10f; typeface = Typeface.DEFAULT_BOLD; visibility = View.GONE
-            setPadding(dp(8), dp(8), dp(8), dp(8)); layoutParams = LinearLayout.LayoutParams(dp(138), -2).apply { setMargins(0, dp(5), 0, dp(5)) }
+            setPadding(dp(8), dp(8), dp(8), dp(8)); layoutParams = LinearLayout.LayoutParams(dp(124), -2).apply { setMargins(0, dp(5), 0, dp(5)) }
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.parseColor("#DDFF426E"), Color.parseColor("#CC743BFF"))).apply {
                 cornerRadius = dp(13).toFloat(); setStroke(dp(1), Color.parseColor("#FFFFA52F"))
@@ -275,13 +285,13 @@ class OverlayService : Service() {
             setOnClickListener { if (cur != PerfMode.BALANCE) boost(PerfMode.BALANCE) }
         }
         body.addView(guardTv)
-        body.addView(chip("RAM BOOST", Color.WHITE) { v -> Booster.ramBoost(this, Prefs.launchPkg(this)); v.text = "RAM ✓" })
-        body.addView(chip("DND OFF", Color.WHITE) { v -> dndOn = !dndOn; if (Booster.dnd(this, dndOn)) v.text = if (dndOn) "DND ON" else "DND OFF" })
-        body.addView(chip("⇄ SIDE", Color.WHITE) { switchSide() })
+        body.addView(chip("RAM BOOST", Color.parseColor("#49F5B8")) { v -> Booster.ramBoost(this, Prefs.launchPkg(this)); v.text = "RAM ✓" })
+        body.addView(chip("DND OFF", Color.parseColor("#FFA52F")) { v -> dndOn = !dndOn; if (Booster.dnd(this, dndOn)) v.text = if (dndOn) "DND ON" else "DND OFF" })
+        body.addView(chip("⇄ SIDE", Color.parseColor("#C4A8FF")) { switchSide() })
         body.addView(SeekBar(this).apply {
             max = 100; progress = 70
             thumbTintList = ColorStateList.valueOf(Color.parseColor("#FF35B8")); progressTintList = ColorStateList.valueOf(Color.parseColor("#FF35B8"))
-            layoutParams = LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(dp(96), LinearLayout.LayoutParams.WRAP_CONTENT)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { if (u) Booster.brightness(this@OverlayService, p / 100f, false) }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
@@ -304,13 +314,13 @@ class OverlayService : Service() {
                 intArrayOf(Color.parseColor("#F026366D"), Color.parseColor("#F00C1027"))).apply {
                 cornerRadius = dp(20).toFloat(); setStroke(dp(1), Color.parseColor("#AA39DFFF"))
             }
-            elevation = dp(12).toFloat(); layoutParams = LinearLayout.LayoutParams(dp(200), -2)
+            elevation = dp(12).toFloat(); layoutParams = LinearLayout.LayoutParams(dp(170), -2)
         }
         val log = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f; maxLines = 9; setPadding(dp(10), dp(10), dp(10), dp(10)); setLineSpacing(dp(3).toFloat(), 1.05f) }
         chat.addView(log)
         listOf("Come Online!", "5 Mins", "Lobby Ready", "Last Match").forEach { t -> chat.addView(chip(t, cyan) { duoSend("msgs", t) }) }
         chat.addView(chip("🔔 RING DUO", red) { duoSend("rings", null) })
-        body.addView(chip("DUO CHAT", cyan) {
+        body.addView(chip("DUO CHAT", Color.parseColor("#FF35B8")) {
             chat.visibility = if (chat.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             val code = Prefs.str(this, "room")
             val be = Backend.get(this)

@@ -50,6 +50,7 @@ fun SettingsScreen(
     var sms by remember { mutableStateOf(Prefs.bool(ctx, "offline", false)) }
     var side by remember(tick) { mutableStateOf(Prefs.bool(ctx, "overlay", false)) }
     var mode by remember(tick) { mutableStateOf(PerfEngine.mode(ctx)) }
+    var ovlSide by remember { mutableIntStateOf(if (Prefs.str(ctx, "ovl_side", "left") == "right") 1 else 0) }
     var updAuto by remember { mutableStateOf(Prefs.bool(ctx, "upd_auto", true)) }
     var updUrl by remember { mutableStateOf(Prefs.str(ctx, "upd_url")) }
 
@@ -89,18 +90,28 @@ fun SettingsScreen(
                 Glass(Cyan) {
                     Title("QUICK CONTROLS")
                     Spacer(Modifier.height(6.dp))
-                    ZSwitchRow("Alarm Notification (Free Fire)", ffl) { ffl = it; Prefs.put(ctx, "ffl", it) }
-                    ZSwitchRow("Offline SMS Trigger", sms) {
+                    ZSwitchRowC("Alarm Notification (Free Fire)", ffl, ZPink) { ffl = it; Prefs.put(ctx, "ffl", it) }
+                    ZSwitchRowC("Offline SMS Trigger", sms, ZOrange) {
                         sms = it; Prefs.put(ctx, "offline", it); onChanged()
                         if (it) launcher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS))
                     }
-                    ZSwitchRow("Floating In-Game Sidebar", side) {
+                    ZSwitchRowC("Floating In-Game Sidebar", side, Cyan) {
                         if (it && !Settings.canDrawOverlays(ctx)) {
                             ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
                         } else {
                             side = it; Prefs.put(ctx, "overlay", it)
                             val i = Intent(ctx, OverlayService::class.java)
                             if (it) ContextCompat.startForegroundService(ctx, i) else ctx.stopService(i)
+                        }
+                    }
+                    Text("Sidebar edge (landscape play)", color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+                    Seg(listOf("LEFT", "RIGHT"), ovlSide) {
+                        ovlSide = it
+                        Prefs.put(ctx, "ovl_side", if (it == 1) "right" else "left")
+                        if (side) {
+                            val i = Intent(ctx, OverlayService::class.java)
+                            ctx.stopService(i)
+                            ContextCompat.startForegroundService(ctx, i)
                         }
                     }
                 }

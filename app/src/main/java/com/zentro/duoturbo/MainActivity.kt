@@ -83,6 +83,11 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.random.Random
+import androidx.compose.ui.graphics.lerp as colorLerp
 
 class MainActivity : ComponentActivity() {
     override fun onStop() {
@@ -504,6 +509,7 @@ private fun HomeScreen(
             onOpenChat = { onNavigate(1) },
             onOpenFeed = { onNavigate(5) }
         )
+        Neon("\uD83D\uDCF0 Open Gaming Feed", ZPink, false) { onNavigate(5) }
     }
 
     boosting?.let { m ->
@@ -1016,47 +1022,134 @@ private fun ProfileMetric(value: String, label: String, onClick: (() -> Unit)? =
     }
 }
 
+private val NavPalette = listOf(
+    Color(0xFF2DE2FF) to Color(0xFF7A4BFF), // 0 Home
+    Color(0xFFFF3FA4) to Color(0xFFFFB02E), // 1 Chat
+    Color(0xFF35E08A) to Color(0xFF2DE2FF), // 2 Rooms
+    Color(0xFFC4A8FF) to Color(0xFFFF3FA4), // 3 Profile
+    Color(0xFFFFB02E) to Color(0xFFFF3FA4)  // 4 Settings
+)
+
+/** Order on the wheel: Home, Chat, Rooms, Settings, Profile (values are tab ids). */
+private val NavOrder = listOf(0, 1, 2, 4, 3)
+
+private class Pop(val x: Float, val y: Float, val color: Color, val t0: Long, val seed: Int)
+
+/**
+ * Rotating wheel navigation. The tapped tab turns to the centre, grows, gets a spinning dashed ring,
+ * and bursts into water drops. Signature is unchanged, so the call site in App() stays the same.
+ */
 @Composable
 private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
-    val h = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val shape = RoundedCornerShape(28.dp)
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-            .shadow(18.dp, shape, ambientColor = ZViolet, spotColor = ZPink)
-            .clip(shape)
-            .background(Color(0xF0070A18))
-            .border(1.dp, ZAuroraGradient, shape)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Home, Chat, Rooms, Profile, Settings. (Feed is reached from the Live Duo Rooms card on Home.)
-        listOf(0, 1, 2, 3, 4).forEach { i ->
-            val t = NavTab.entries[i]
-            val on = selected == i
-            val sc by animateFloatAsState(if (on) 1.15f else 1f, spring(dampingRatio = 0.55f), label = "navScale")
-            val tint = if (on) Color.White else ZMuted
-            Column(
-                Modifier.weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable {
-                        h.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        onSelect(i)
-                    }
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    Modifier.size(width = 48.dp, height = 30.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(if (on) Brush.linearGradient(listOf(ZOrange, ZPink, ZViolet)) else androidx.compose.ui.graphics.SolidColor(Color.Transparent)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(Modifier.size(20.dp).graphicsLayer { scaleX = sc; scaleY = sc }) { drawNavIcon(i, tint) }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(t.label, color = if (on) ZWhite else ZMuted, fontSize = 10.sp, fontWeight = if (on) FontWeight.Black else FontWeight.Medium, maxLines = 1)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val selPos = NavOrder.indexOf(selected)
+    var target by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(selPos) {
+        if (selPos >= 0) {
+            var diff = (selPos - target) % 5f
+            if (diff > 2.5f) diff -= 5f
+            if (diff < -2.5f) diff += 5f
+            target += diff
+        }
+    }
+    val rot by animateFloatAsState(target, spring(dampingRatio = 0.62f, stiffness = 180f), label = "wheelRot")
+    val spin by rememberInfiniteTransition(label = "ring").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(8000, easing = LinearEasing)), label = "spin"
+    )
+    val pops = remember { mutableStateListOf<Pop>() }
+    var clock by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(pops.size) {
+        while (pops.isNotEmpty()) {
+            withFrameNanos { clock = System.nanoTime() / 1_000_000L }
+            pops.removeAll { clock - it.t0 > 900L }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().height(136.dp).clipToBounds()) {
+        val cx = maxWidth.value / 2f
+        val cy = 52f      // dp, centre of the selected icon
+        val rad = 140f    // dp, wheel radius for the icons
+
+        // Wheel body
+        Canvas(Modifier.fillMaxSize()) {
+            val r = 170.dp.toPx()
+            val c = Offset(size.width / 2f, 40.dp.toPx() + r)
+            drawCircle(
+                Brush.radialGradient(listOf(Color(0x667A4BFF), Color(0x08FFFFFF)), center = Offset(c.x, c.y - r), radius = r * 1.1f),
+                radius = r, center = c
+            )
+            drawCircle(Color(0x29FFFFFF), radius = r, center = c, style = Stroke(1.dp.toPx()))
+        }
+
+        // Spinning dashed ring around the selected icon
+        Canvas(Modifier.fillMaxSize()) {
+            val rc = Offset(size.width / 2f, cy.dp.toPx())
+            rotate(spin, rc) {
+                drawCircle(
+                    Color.White.copy(alpha = 0.55f), radius = 38.dp.toPx(), center = rc,
+                    style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)))
+                )
             }
         }
+
+        NavOrder.forEachIndexed { p, tabId ->
+            var d = p - rot
+            d = ((d + 2.5f) % 5f + 5f) % 5f - 2.5f
+            val a = d * 0.46f
+            val close = 1f - abs(d).coerceAtMost(1f)
+            val size = 44f + 16f * close
+            val x = cx + rad * sin(a)
+            val y = cy + rad * (1f - cos(a)) * 1.15f
+            val (c1, c2) = NavPalette[tabId]
+            Box(
+                Modifier.offset((x - size / 2f).dp, (y - size / 2f).dp).size(size.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(c1.copy(alpha = 0.14f + 0.86f * close), c2.copy(alpha = 0.10f + 0.90f * close))))
+                    .border(1.dp, c1.copy(alpha = 0.55f * (1f - close)), CircleShape)
+                    .clickable {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        val px = with(density) { x.dp.toPx() }
+                        val py = with(density) { y.dp.toPx() }
+                        pops.add(Pop(px, py, c1, System.nanoTime() / 1_000_000L, Random.nextInt()))
+                        onSelect(tabId)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(Modifier.size((20f + 6f * close).dp)) { drawNavIcon(tabId, colorLerp(c1, Color.White, close)) }
+            }
+        }
+
+        // Water-drop burst
+        Canvas(Modifier.fillMaxSize()) {
+            val now = clock
+            val s = density
+            pops.forEach { pop ->
+                val t = (now - pop.t0).coerceAtLeast(0L) / 1000f
+                val prog = (t / 0.7f).coerceIn(0f, 1f)
+                drawCircle(
+                    pop.color.copy(alpha = 1f - prog), radius = (5f + prog * 38f) * s,
+                    center = Offset(pop.x, pop.y), style = Stroke(2.dp.toPx())
+                )
+                val rnd = Random(pop.seed)
+                repeat(16) {
+                    val ang = -1.5708f + (rnd.nextFloat() - 0.5f) * 2.8f
+                    val v = 130f + rnd.nextFloat() * 230f
+                    val sz = 2f + rnd.nextFloat() * 3.5f
+                    val px = pop.x + cos(ang) * v * t * s
+                    val py = pop.y + (sin(ang) * v * t + 0.5f * 900f * t * t) * s
+                    val al = (1f - t / 0.85f).coerceIn(0f, 1f)
+                    drawCircle(pop.color.copy(alpha = al), radius = sz * s, center = Offset(px, py))
+                    drawCircle(Color.White.copy(alpha = al * 0.8f), radius = sz * s * 0.4f, center = Offset(px - sz * s * 0.25f, py - sz * s * 0.25f))
+                }
+            }
+        }
+
+        val centerTab = NavOrder[Math.round(rot).mod(5)]
+        Text(
+            NavTab.entries[centerTab].label, color = NavPalette[centerTab].first, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+        )
     }
 }
 
