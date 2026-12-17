@@ -1,113 +1,154 @@
 {
- "rules": {
-  "rooms": {
-   "$code": {
-    "members": {
-     ".read": "auth != null",
-     "$slot": {
-      ".write": "auth != null && ($slot === 'a' || $slot === 'b') && (!data.exists() || data.child('uid').val() === auth.uid)",
-      ".validate": "newData.child('uid').val() === auth.uid"
-     }
-    },
-    "msgs": {
-     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
-     "$id": {
-      ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && ((!data.exists() && newData.child('from').val() === auth.uid) || (!newData.exists() && data.child('from').val() === auth.uid)) || ((root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !newData.exists() && data.child('vanish').val() === true) || ((root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !newData.exists() && data.child('once').val() === true && data.child('from').val() !== auth.uid)",
-      "seen": {
-       ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && data.parent().exists() && data.parent().child('from').val() !== auth.uid"
-      },
-      "react": {
-       "$uid": {
-        ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && $uid === auth.uid && data.parent().parent().exists()"
-       }
-      },
-      "moves": {
-       "$k": {
-        ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !data.exists() && data.parent().parent().child('type').val() === 'game'"
-       }
+  "rules": {
+    "rooms": {
+      "$code": {
+        "members": {
+          ".read": "auth != null && (!root.child('roomSecrets/'+$code).exists() || root.child('roomAuth/'+$code+'/'+auth.uid).exists())",
+          "$slot": {
+            ".write": "auth != null && ($slot === 'a' || $slot === 'b') && (!data.exists() || data.child('uid').val() === auth.uid) && (!root.child('roomSecrets/'+$code).exists() || root.child('roomAuth/'+$code+'/'+auth.uid).exists())",
+            ".validate": "newData.child('uid').val() === auth.uid"
+          }
+        },
+        "msgs": {
+          ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+          "$id": {
+            ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && ((!data.exists() && newData.child('from').val() === auth.uid) || (!newData.exists() && data.child('from').val() === auth.uid)) || ((root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !newData.exists() && data.child('vanish').val() === true) || ((root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !newData.exists() && data.child('once').val() === true && data.child('from').val() !== auth.uid)",
+            "seen": {
+              ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && data.parent().exists() && data.parent().child('from').val() !== auth.uid"
+            },
+            "react": {
+              "$uid": {
+                ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && $uid === auth.uid && data.parent().parent().exists()"
+              }
+            },
+            "moves": {
+              "$k": {
+                ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid) && !data.exists() && data.parent().parent().child('type').val() === 'game'"
+              }
+            }
+          }
+        },
+        "rings": {
+          ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+          "$id": {
+            ".write": "!data.exists() && (root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+            ".validate": "newData.child('from').val() === auth.uid"
+          }
+        },
+        "vanish": {
+          ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+          ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)"
+        },
+        "device": {
+          ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+          "$slot": {
+            ".write": "auth != null && root.child('rooms/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+          }
+        },
+        "pulse": {
+          ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
+          "$slot": {
+            ".write": "auth != null && root.child('rooms/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+          }
+        },
+        "voice": {
+          "$from": {
+            "$to": {
+              ".read": "auth != null && ($from === auth.uid || $to === auth.uid) && root.child('rooms/'+$code+'/members/'+auth.uid+'/uid').val() === auth.uid",
+              "offer": {
+                ".write": "auth != null && $from === auth.uid && root.child('rooms/'+$code+'/members/'+auth.uid+'/uid').val() === auth.uid"
+              },
+              "answer": {
+                ".write": "auth != null && $to === auth.uid && root.child('rooms/'+$code+'/members/'+auth.uid+'/uid').val() === auth.uid"
+              },
+              "candidates": {
+                "$id": {
+                  ".write": "auth != null && ($from === auth.uid || $to === auth.uid) && root.child('rooms/'+$code+'/members/'+auth.uid+'/uid').val() === auth.uid"
+                }
+              }
+            }
+          }
+        }
       }
-     }
     },
-    "rings": {
-     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
-     "$id": {
-      ".write": "!data.exists() && (root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
-      ".validate": "newData.child('from').val() === auth.uid"
-     }
-    },
-    "vanish": {
-     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
-     ".write": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)"
-    },
-    "device": {
-     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
-     "$slot": {
-      ".write": "auth != null && root.child('rooms/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
-     }
-    },
-    "pulse": {
-     ".read": "(root.child('rooms/'+$code+'/members/a/uid').val() === auth.uid || root.child('rooms/'+$code+'/members/b/uid').val() === auth.uid)",
-     "$slot": {
-      ".write": "auth != null && root.child('rooms/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
-     }
-    }
-   }
-  },
-  "open": {
-   "$code": {
-    ".read": "auth != null",
-    "members": {
-     "$slot": {
-      ".write": "auth != null && (!data.exists() || data.child('uid').val() === auth.uid)",
-      ".validate": "newData.child('uid').val() === auth.uid"
-     }
-    },
-    "msgs": {
-     "$id": {
-      ".write": "auth != null && ((!data.exists() && newData.child('from').val() === auth.uid) || (!newData.exists() && (data.child('from').val() === auth.uid || data.child('vanish').val() === true || data.child('once').val() === true)))",
-      "seen": {
-       ".write": "auth != null && data.parent().exists() && data.parent().child('from').val() !== auth.uid"
-      },
-      "react": {
-       "$uid": {
-        ".write": "auth != null && $uid === auth.uid && data.parent().parent().exists()"
-       }
-      },
-      "moves": {
-       "$k": {
-        ".write": "auth != null && !data.exists() && data.parent().parent().child('type').val() === 'game'"
-       }
+    "open": {
+      "$code": {
+        ".read": "auth != null",
+        "members": {
+          "$slot": {
+            ".write": "auth != null && (!data.exists() || data.child('uid').val() === auth.uid)",
+            ".validate": "newData.child('uid').val() === auth.uid"
+          }
+        },
+        "msgs": {
+          "$id": {
+            ".write": "auth != null && ((!data.exists() && newData.child('from').val() === auth.uid) || (!newData.exists() && (data.child('from').val() === auth.uid || data.child('vanish').val() === true || data.child('once').val() === true)))",
+            "seen": {
+              ".write": "auth != null && data.parent().exists() && data.parent().child('from').val() !== auth.uid"
+            },
+            "react": {
+              "$uid": {
+                ".write": "auth != null && $uid === auth.uid && data.parent().parent().exists()"
+              }
+            },
+            "moves": {
+              "$k": {
+                ".write": "auth != null && !data.exists() && data.parent().parent().child('type').val() === 'game'"
+              }
+            }
+          }
+        },
+        "rings": {
+          "$id": {
+            ".write": "auth != null && !data.exists()",
+            ".validate": "newData.child('from').val() === auth.uid"
+          }
+        },
+        "vanish": {
+          ".write": "auth != null"
+        },
+        "device": {
+          "$slot": {
+            ".write": "auth != null && root.child('open/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+          }
+        },
+        "pulse": {
+          "$slot": {
+            ".write": "auth != null && root.child('open/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
+          }
+        }
       }
-     }
     },
-    "rings": {
-     "$id": {
-      ".write": "auth != null && !data.exists()",
-      ".validate": "newData.child('from').val() === auth.uid"
-     }
+    "blocks": {
+      "$zid": {
+        ".read": "auth != null",
+        "$target": {
+          ".write": "auth != null"
+        }
+      }
     },
-    "vanish": {
-     ".write": "auth != null"
+    "ffInvites": {
+      "$targetUid": {
+        ".read": "auth != null && $targetUid === auth.uid",
+        "$inviteId": {
+          ".write": "auth != null && ((!data.exists() && newData.child('fromUid').val() === auth.uid) || ($targetUid === auth.uid && data.exists() && newData.child('status').val() === 'accepted'))",
+          ".validate": "newData.child('fromUid').isString() && newData.child('roomCode').isString() && newData.child('status').isString()"
+        }
+      }
     },
-    "device": {
-     "$slot": {
-      ".write": "auth != null && root.child('open/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
-     }
+    "roomSecrets": {
+      "$code": {
+        ".write": "auth != null && !data.exists() && !root.child('rooms/'+$code+'/members').exists()",
+        ".validate": "newData.isString() && newData.val().length == 64"
+      }
     },
-    "pulse": {
-     "$slot": {
-      ".write": "auth != null && root.child('open/'+$code+'/members/'+$slot+'/uid').val() === auth.uid"
-     }
+    "roomAuth": {
+      "$code": {
+        "$uid": {
+          ".write": "auth != null && $uid === auth.uid && newData.val() === root.child('roomSecrets/'+$code).val()",
+          ".validate": "newData.isString()"
+        }
+      }
     }
-   }
-  },
-  "blocks": {
-   "$zid": {
-    ".read": "auth != null",
-    "$target": {
-     ".write": "auth != null"
-    }
-   }
   }
- }
 }
