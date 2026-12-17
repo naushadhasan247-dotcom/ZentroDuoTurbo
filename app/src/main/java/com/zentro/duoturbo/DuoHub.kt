@@ -35,7 +35,7 @@ import kotlin.random.Random
 /** Joins [code] through the active backend and remembers it. done(null) = success. */
 private fun enter(c: Context, code: String, slot: String?, nick: String, wantToken: Boolean, done: (String?) -> Unit) {
     Backend.get(c).join(c, code, slot, nick, Ids.myZid(c), wantToken) { err, s ->
-        if (err != null) return@join done(err)
+        if (err != null) return@join done(if (err.contains("ermission", true)) "This room is private. Type its PIN first." else err)
         Prefs.put(c, "room", code)
         Prefs.put(c, "nick", nick)
         Prefs.put(c, "slot", s ?: "a")
@@ -64,6 +64,16 @@ private fun loadRecentRooms(c: Context): List<RecentRoom> {
         if (p.size >= 3 && p[0].isNotBlank()) RecentRoom(p[0], p[1], p[2].toIntOrNull() ?: 0) else null
     }
 }
+
+/** Masked PIN input (same look as Field). */
+@Composable
+private fun PinField(v: String, label: String, onC: (String) -> Unit) = androidx.compose.material3.OutlinedTextField(
+    v, onC, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+        focusedBorderColor = Cyan, unfocusedBorderColor = Color(0x55FFFFFF), focusedLabelColor = Cyan,
+        unfocusedLabelColor = Color(0x99FFFFFF), cursorColor = Cyan,
+        focusedContainerColor = Color(0x14FFFFFF), unfocusedContainerColor = Color(0x0AFFFFFF)))
 
 @Composable
 fun MiniBtn(t: String, c: Color = Cyan, click: () -> Unit) {
@@ -355,6 +365,7 @@ fun RoomsScreen(
     var friend by remember { mutableStateOf("") }
     var nick by remember { mutableStateOf(Prefs.str(ctx, "nick").ifBlank { "Duo" + myZid.takeLast(4) }) }
     var busy by remember { mutableStateOf(false) }
+    var rpin by remember { mutableStateOf("") }
     var liveMembers by remember(activeRoom) { mutableStateOf(emptyList<DuoMember>()) }
 
     DisposableEffect(activeRoom, generation) {
@@ -415,6 +426,9 @@ fun RoomsScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Field(nick, "Nickname") { nick = it.take(20) }
+                Spacer(Modifier.height(8.dp))
+                PinField(rpin, "Room PIN (optional) \uD83D\uDD12 makes the room private") { rpin = it.filter { ch -> ch.isLetterOrDigit() }.take(12) }
+                Text("Create & Join with a PIN = private room. Others need the same code and PIN. Use 6+ characters.", color = ZMuted, fontSize = 10.sp)
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Neon(if (busy) "Joining…" else "Join Room", ZOrange, true, Modifier.weight(1f)) {
@@ -424,22 +438,32 @@ fun RoomsScreen(
                         else if (c.startsWith("DM-")) toast("Codes starting with DM- are reserved for Direct ID")
                         else {
                             busy = true
-                            enter(ctx, c, null, nick.trim(), true) { err ->
-                                busy = false
-                                if (err == null) onJoined(c) else toast(err)
+                            val go = {
+                                enter(ctx, c, null, nick.trim(), true) { err ->
+                                    busy = false
+                                    if (err == null) onJoined(c) else toast(err)
+                                }
                             }
+                            if (rpin.isBlank()) go()
+                            else Backend.get(ctx).unlockRoom(ctx, c, rpin) { e -> if (e != null) { busy = false; toast(e) } else go() }
                         }
                     }
                     Neon("＋ Create & Join", ZViolet, false, Modifier.weight(1f)) {
                         if (busy) return@Neon
                         val c = input.trim()
                         if (c.length < 6 || nick.isBlank()) toast("Create a room code first")
+                        else if (c.startsWith("DM-")) toast("Codes starting with DM- are reserved for Direct ID")
+                        else if (rpin.isNotBlank() && rpin.length < 4) toast("PIN must be at least 4 characters")
                         else {
                             busy = true
-                            enter(ctx, c, null, nick.trim(), true) { err ->
-                                busy = false
-                                if (err == null) onJoined(c) else toast(err)
+                            val go = {
+                                enter(ctx, c, null, nick.trim(), true) { err ->
+                                    busy = false
+                                    if (err == null) onJoined(c) else toast(err)
+                                }
                             }
+                            if (rpin.isBlank()) go()
+                            else Backend.get(ctx).lockRoom(ctx, c, rpin) { e -> if (e != null) { busy = false; toast(e) } else go() }
                         }
                     }
                     Neon("Share", ZBlue, false, Modifier.weight(1f)) {

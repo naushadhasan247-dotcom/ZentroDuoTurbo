@@ -64,6 +64,7 @@ class FirebaseDuoBackend : DuoBackendProvider {
                 members.child(slot).setValue(data).addOnFailureListener { fail(it) }.addOnSuccessListener { done(null, slot) }
                 return
             }
+            // Secret rooms: claim slot "a" or "b". The database rules, Chat.kt and the Backend interface all expect this.
             members.get().addOnFailureListener { fail(it) }.addOnSuccessListener { s ->
                 val mine = listOf("a", "b").firstOrNull { s.child(it).child("uid").value == me }
                     ?: listOf("a", "b").firstOrNull { !s.child(it).exists() }
@@ -81,6 +82,83 @@ class FirebaseDuoBackend : DuoBackendProvider {
     override fun leave(code: String, slot: String) { room(code).child("members").child(slot).removeValue() }
     override fun refreshToken(code: String, slot: String, token: String) {
         if (uid() != null) room(code).child("members").child(slot).child("token").setValue(token)
+    }
+
+    // ---------- private rooms / multi-member voice signalling / Free Fire invites ----------
+    private fun safeKey(value: String) = value.replace(Regex("[^A-Za-z0-9_-]"), "_").take(100)
+    private fun sha256(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    /**
+     * PIN rooms. The PIN hash lives in /roomSecrets/<code>, which no client can read: the database rules compare it
+     * server-side. To get in, a player writes the same hash to /roomAuth/<code>/<myUid>; the write only succeeds with the
+     * right PIN, and members/messages of that room are only readable/writable after that proof exists.
+     */
+    private fun roomHash(code: String, pin: String) = sha256("zentro-room:$code:$pin")
+
+    override fun lockRoom(ctx: Context, code: String, pin: String, done: (String?) -> Unit) {
+        if (Ids.isOpen(code)) return done("Only secret rooms can have a PIN")
+        if (pin.length !in 4..12) return done("PIN must be 4–12 characters")
+        signIn(ctx) { err ->
+            if (err != null) return@signIn done(err)
+            FirebaseDatabase.getInstance().getReference("roomSecrets").child(code).setValue(roomHash(code, pin))
+                .addOnSuccessListener { unlockRoom(ctx, code, pin, done) }
+                .addOnFailureListener { done("This code is already in use. Pick a new code, or use Join Room with its PIN.") }
+        }
+    }
+
+    override fun unlockRoom(ctx: Context, code: String, pin: String, done: (String?) -> Unit) {
+        signIn(ctx) { err ->
+            if (err != null) return@signIn done(err)
+            val me = uid() ?: return@signIn done("Sign in first")
+            FirebaseDatabase.getInstance().getReference("roomAuth").child(code).child(me).setValue(roomHash(code, pin))
+                .addOnSuccessListener { done(null) }
+                .addOnFailureListener { done("Wrong PIN, or this room has no PIN") }
+        }
+    }
+
+    fun sendFreeFireInvite(targetUid: String, targetZid: String, roomCode: String, senderNick: String, senderZid: String = "", done: (String?) -> Unit) {
+        val me = uid() ?: return done("Sign in first")
+        if (targetUid.isBlank() || targetUid == me) return done("Invalid invite target")
+        val ref = FirebaseDatabase.getInstance().getReference("ffInvites").child(targetUid).push()
+        ref.setValue(mapOf("fromUid" to me, "fromZid" to senderZid.take(32), "fromNick" to senderNick.take(24),
+            "targetZid" to targetZid.take(32), "roomCode" to roomCode.take(64), "status" to "pending",
+            "createdAt" to ServerValue.TIMESTAMP)).addOnSuccessListener { done(null) }
+            .addOnFailureListener { done(it.message ?: "Invite failed") }
+    }
+
+    fun observeFreeFireInvites(onInvite: (String, String, String) -> Unit): Handle {
+        val me = uid() ?: return Handle.NONE
+        val ref = FirebaseDatabase.getInstance().getReference("ffInvites").child(me)
+        val listener = object : ChildEventListener {
+            override fun onChildAdded(s: DataSnapshot, previousChildName: String?) {
+                if (s.child("status").value == "pending") onInvite(
+                    s.child("fromZid").value?.toString().orEmpty(), s.child("fromNick").value?.toString().orEmpty(),
+                    s.child("roomCode").value?.toString().orEmpty())
+            }
+            override fun onChildChanged(s: DataSnapshot, previousChildName: String?) {}
+            override fun onChildRemoved(s: DataSnapshot) {}
+            override fun onChildMoved(s: DataSnapshot, previousChildName: String?) {}
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        ref.addChildEventListener(listener)
+        return Handle { ref.removeEventListener(listener) }
+    }
+
+    fun publishVoiceOffer(roomCode: String, peerUid: String, payload: Map<String, Any>) {
+        val me = uid() ?: return
+        room(roomCode).child("voice").child(safeKey(me)).child(safeKey(peerUid)).child("offer")
+            .setValue(payload + ("from" to me) + ("at" to ServerValue.TIMESTAMP))
+    }
+    fun publishVoiceAnswer(roomCode: String, peerUid: String, payload: Map<String, Any>) {
+        val me = uid() ?: return
+        room(roomCode).child("voice").child(safeKey(peerUid)).child(safeKey(me)).child("answer")
+            .setValue(payload + ("from" to me) + ("at" to ServerValue.TIMESTAMP))
+    }
+    fun publishVoiceCandidate(roomCode: String, peerUid: String, candidate: Map<String, Any>) {
+        val me = uid() ?: return
+        room(roomCode).child("voice").child(safeKey(me)).child(safeKey(peerUid)).child("candidates").push()
+            .setValue(candidate + ("from" to me))
     }
 
     // ---------- parsing ----------

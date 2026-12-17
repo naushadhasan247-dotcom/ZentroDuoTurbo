@@ -65,6 +65,10 @@ interface DuoBackendProvider {
     fun ring(code: String, zid: String, kind: String?, onResult: (String?) -> Unit)
     fun fetchMessage(code: String, id: String, onResult: (DuoMsg?) -> Unit)
 
+    /** PIN-protected secret rooms. Firebase implements them; other backends answer with an explanation. */
+    fun lockRoom(ctx: Context, code: String, pin: String, done: (String?) -> Unit) = done("PIN rooms need the Firebase backend")
+    fun unlockRoom(ctx: Context, code: String, pin: String, done: (String?) -> Unit) = done("PIN rooms need the Firebase backend")
+
     fun pushBlock(myZid: String, target: String, nick: String, blocked: Boolean)
     fun pullBlocks(myZid: String, onResult: (List<Pair<String, String>>) -> Unit)
 }

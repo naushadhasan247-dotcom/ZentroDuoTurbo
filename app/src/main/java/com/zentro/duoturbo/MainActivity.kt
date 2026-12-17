@@ -62,6 +62,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,7 +126,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class NavTab(val label: String) {
-    HOME("Boost"), CHAT("Chat"), ROOMS("Rooms"), PROFILE("Profile"), SETTINGS("Settings"), FEED("Feed")
+    HOME("Home"), CHAT("Chat"), ROOMS("Rooms"), PROFILE("Profile"), SETTINGS("Settings"), FEED("Feed")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -132,7 +134,7 @@ private enum class NavTab(val label: String) {
 fun App(act: ComponentActivity) {
     val ctx: Context = act
     var tick by remember { mutableIntStateOf(0) }
-    var tab by rememberSaveable { mutableIntStateOf(5) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     var settingsSub by rememberSaveable { mutableIntStateOf(0) }
     var roomCode by remember(Bk.rev) { mutableStateOf(Prefs.str(ctx, "room")) }
 
@@ -150,8 +152,8 @@ fun App(act: ComponentActivity) {
     // Back button / back gesture: never closes the app straight away.
     //   1. inside a Settings sub-page -> back to the Settings list
     //   2. otherwise -> previous screen from the stack
-    //   3. stack empty but not on Feed -> Feed (home)
-    //   4. on Feed with empty stack -> "Press back again to exit", second press within 2s closes
+    //   3. stack empty but not on Home -> Home
+    //   4. on Home with empty stack -> "Press back again to exit", second press within 2s closes
     // Disabled while the stealth calculator is covering the app so nothing hidden is revealed.
     BackHandler(enabled = !(stealthOn(ctx) && !Lock.calcOpen)) {
         val st = stackList()
@@ -162,8 +164,8 @@ fun App(act: ComponentActivity) {
             navStack = st.dropLast(1).joinToString(",")
             tab = prev
             if (prev != 4) settingsSub = 0
-        } else if (tab != 5) {
-            tab = 5
+        } else if (tab != 0) {
+            tab = 0
             settingsSub = 0
         } else {
             val now = System.currentTimeMillis()
@@ -176,8 +178,8 @@ fun App(act: ComponentActivity) {
         }
     }
 
-    // Panic (shake lock) returns to the Feed and forgets the history so Back can't reopen the chat.
-    LaunchedEffect(Lock.panic) { if (Lock.panic > 0) { navStack = ""; settingsSub = 0; tab = 5 } }
+    // Panic (shake lock) returns to Home and forgets the history so Back can't reopen the chat.
+    LaunchedEffect(Lock.panic) { if (Lock.panic > 0) { navStack = ""; settingsSub = 0; tab = 0 } }
     LaunchedEffect(Lock.openDuo) { if (Lock.openDuo > 0) go(1) }
 
     val owner = LocalLifecycleOwner.current
@@ -210,6 +212,7 @@ fun App(act: ComponentActivity) {
                         tick = tick,
                         onTick = { tick++ },
                         openReadiness = { settingsSub = 2; go(4) },
+                        roomCode = roomCode,
                         onNavigate = { go(it) }
                     )
                     1 -> ChatScreen(
@@ -305,6 +308,7 @@ private fun HomeScreen(
     tick: Int,
     onTick: () -> Unit,
     openReadiness: () -> Unit,
+    roomCode: String,
     onNavigate: (Int) -> Unit
 ) {
     val ctx: Context = act
@@ -372,8 +376,8 @@ private fun HomeScreen(
             ZBubble(42.dp, "♛", golden = true)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                GradientText("Zentro Duo", 19.sp, ZGoldGradient, 1.sp)
-                Text("Turbo ⚡", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                GradientText("ZentroDuo", 19.sp, ZGoldGradient, 1.sp)
+                Text("TURBO  •  PLAY  •  CONNECT", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             }
             val badgeCol = if (allOk) ZGreen else ZOrange
             Row(
@@ -390,154 +394,75 @@ private fun HomeScreen(
             }
         }
 
-        Glass(ZPink) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(168.dp).clickable { if (!allOk) openReadiness() else showTuner = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val w = 13.dp.toPx()
-                        val inset = w / 2f + 4.dp.toPx()
-                        val sz = Size(size.width - inset * 2, size.height - inset * 2)
-                        drawArc(Color(0x24FFFFFF), 0f, 360f, false, Offset(inset, inset), sz, style = Stroke(w))
-                        if (prog > 0f) {
-                            rotate(-90f) {
-                                drawArc(
-                                    Brush.sweepGradient(listOf(ZOrange, ZPink, ZViolet, Cyan, ZOrange)),
-                                    0f, 360f * prog, false, Offset(inset, inset), sz,
-                                    style = Stroke(w, cap = StrokeCap.Round)
-                                )
-                            }
-                        }
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        GradientText("$pct%", 34.sp, ZAuroraGradient)
-                        Text("⚡", fontSize = 14.sp)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (allOk) ZGreen else ZOrange))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (allOk) "System Optimized" else "$ok/$total Permissions Granted",
-                        color = if (allOk) ZGreen else ZOrange,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Neon("🚀 Smart Boost", ZOrange, true, Modifier.weight(1f)) {
-                        boosting = PerfEngine.mode(ctx)
-                    }
-                    Neon("🔔 Test Alarm", ZViolet, true, Modifier.weight(1f)) {
-                        Trigger.ring(ctx)
-                    }
-                }
-            }
+        // Live device telemetry. RAM is calculated from Android's ActivityManager data;
+        // ping comes from Booster.ping() and remains Offline when no measurement is available.
+        val ramUsedPct = if (totalRamGb <= 0f) 0 else
+            (((totalRamGb - freeRamMb / 1024f) / totalRamGb) * 100f).roundToInt().coerceIn(0, 100)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TurboMetricRing(
+                label = "RAM",
+                value = "$ramUsedPct%",
+                progress = ramUsedPct / 100f,
+                accent = ZPink
+            )
+            TurboMetricRing(
+                label = "PING",
+                value = if (pingMs < 0) "--" else "${pingMs}ms",
+                progress = if (pingMs < 0) 0f else (1f - pingMs / 300f).coerceIn(0.05f, 1f),
+                accent = Cyan
+            )
         }
 
+        // TURBO BOOST bar + live performance mode line
+        TurboBoostBar { boosting = PerfEngine.mode(ctx) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(if (allOk) ZGreen else ZOrange))
+            Spacer(Modifier.width(8.dp))
+            Text("${mode.label} Performance Mode", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+        Neon("\uD83D\uDD14 Test Alarm", ZViolet, false) { Trigger.ring(ctx) }
+
+        // Tool grid. Every tile runs the real action that used to live on the old stat cards.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatSquareCard(
-                title = "Storage",
-                value = "%.1f GB".format(freeStorageGb),
-                sub = "of %.0f GB free".format(totalStorageGb),
-                accent = Cyan,
-                iconType = 0,
-                modifier = Modifier.weight(1f),
-                onClick = { showTuner = true }
-            )
-            StatSquareCard(
-                title = "RAM Free",
-                value = if (freeRamMb >= 1024) "%.1f GB".format(freeRamMb / 1024f) else "$freeRamMb MB",
-                sub = "of %.1f GB · tap boost".format(totalRamGb),
-                accent = ZOrange,
-                iconType = 1,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    scope.launch {
-                        val before = Booster.freeRamMb(ctx)
-                        Booster.ramBoost(ctx, Prefs.launchPkg(ctx))
-                        delay(350)
-                        freeRamMb = Booster.freeRamMb(ctx)
-                        val gained = (freeRamMb - before).coerceAtLeast(0L)
-                        Toast.makeText(ctx, "RAM boosted (+$gained MB)", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            )
+            HomeTile("Game Tuner", "Optimize FPS", ZGreen, 0, Modifier.weight(1f)) { showTuner = true }
+            HomeTile("Duo Link", "Play Together", ZViolet, 1, Modifier.weight(1f)) {
+                if (roomCode.isBlank()) onNavigate(2) else onNavigate(1)
+            }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatSquareCard(
-                title = "Data & Ping",
-                value = if (pingMs < 0) "Offline" else "$pingMs ms",
-                sub = "%.1f MB session".format(dataMb),
-                accent = ZBlue,
-                iconType = 2,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    scope.launch {
-                        pingMs = Booster.ping()
-                        Toast.makeText(ctx, if (pingMs < 0) "Network offline" else "Live ping: $pingMs ms", Toast.LENGTH_SHORT).show()
-                    }
+            HomeTile("Speed Up", "Boost Now", ZOrange, 2, Modifier.weight(1f)) {
+                scope.launch {
+                    val before = Booster.freeRamMb(ctx)
+                    Booster.ramBoost(ctx, Prefs.launchPkg(ctx))
+                    delay(350)
+                    freeRamMb = Booster.freeRamMb(ctx)
+                    val gained = (freeRamMb - before).coerceAtLeast(0L)
+                    Toast.makeText(ctx, "RAM boosted (+$gained MB)", Toast.LENGTH_SHORT).show()
                 }
-            )
-            StatSquareCard(
-                title = "PRO Turbo",
-                value = mode.label.uppercase(),
-                sub = "%.1f°C · Game Tuner".format(tempC),
-                accent = ZGold,
-                iconType = 3,
-                modifier = Modifier.weight(1f),
-                onClick = { showTuner = true }
-            )
-        }
-
-        Glass(Cyan) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Title("QUICK TOOLS", Cyan)
-                    Text("READY", color = ZGreen, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickHomeTool("Duo", "♟", ZBlue, Modifier.weight(1f)) { onNavigate(1) }
-                    QuickHomeTool("Rooms", "▣", ZViolet, Modifier.weight(1f)) { onNavigate(2) }
-                    QuickHomeTool("Chat", "●", ZPink, Modifier.weight(1f)) { onNavigate(1) }
-                    QuickHomeTool("Settings", "⚙", ZOrange, Modifier.weight(1f)) { onNavigate(4) }
+            }
+            HomeTile(
+                "Network",
+                if (pingMs < 0) "Offline" else if (pingMs <= 100) "Stable Connection" else "Weak Connection",
+                ZBlue, 3, Modifier.weight(1f)
+            ) {
+                scope.launch {
+                    pingMs = Booster.ping()
+                    Toast.makeText(ctx, if (pingMs < 0) "Network offline" else "Live ping: $pingMs ms", Toast.LENGTH_SHORT).show()
                 }
             }
         }
 
-        Glass(ZViolet) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Title("GAMING FEED", ZPink)
-                    Text("PREVIEW", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ZRingAvatar("F", 42.dp, ringBrush = ZNeonGradient, online = true)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Free Fire Squad", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text("Community highlight · Just now", color = ZMuted, fontSize = 10.sp)
-                    }
-                    Text("✦", color = ZGold, fontSize = 20.sp)
-                }
-                Text("🔥 Ready for the next match? Find your duo, join a room and play together! #ZentroSquad", color = Color.White, fontSize = 12.sp, lineHeight = 18.sp)
-                Box(Modifier.fillMaxWidth().height(94.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF111C50), Color(0xFF4A168C), Color(0xFF062F55)))).border(1.dp, ZPink.copy(alpha = .55f), RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("⚡  ZENTRO GAMING COMMUNITY  ⚡", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
-                        Text("PLAY  •  CONNECT  •  BOOST", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Text("♡  Like", color = ZPink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("◌  Comment", color = ZMuted, fontSize = 11.sp)
-                    Text("↗  Share", color = ZMuted, fontSize = 11.sp)
-                }
-            }
-        }
+        LiveRoomsCard(
+            ctx = ctx,
+            roomCode = roomCode,
+            onJoin = { onNavigate(2) },
+            onOpenChat = { onNavigate(1) },
+            onOpenFeed = { onNavigate(5) }
+        )
     }
 
     boosting?.let { m ->
@@ -561,6 +486,180 @@ private fun HomeScreen(
                 GameZone(act, tick)
                 Telemetry(ctx) { onTick() }
                 Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TurboBoostBar(onClick: () -> Unit) {
+    val h = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val shape = RoundedCornerShape(34.dp)
+    Row(
+        Modifier.fillMaxWidth().height(68.dp)
+            .shadow(16.dp, shape, ambientColor = ZPink, spotColor = ZViolet)
+            .clip(shape).background(ZGlassGradient)
+            .border(1.5.dp, ZAuroraGradient, shape)
+            .clickable {
+                h.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                onClick()
+            }
+            .padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text("\uD83D\uDE80", fontSize = 28.sp)
+        Text(
+            "TURBO BOOST",
+            style = TextStyle(
+                brush = ZAuroraGradient, fontSize = 24.sp, fontWeight = FontWeight.Black,
+                fontStyle = FontStyle.Italic, letterSpacing = 1.sp
+            )
+        )
+        Text("\u00BB", color = Cyan, fontSize = 30.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+@Composable
+private fun HomeTile(title: String, sub: String, accent: Color, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    Row(
+        modifier.height(84.dp)
+            .shadow(10.dp, shape, ambientColor = accent, spotColor = accent)
+            .clip(shape).background(ZGlassGradient)
+            .border(1.dp, Brush.linearGradient(listOf(accent.copy(alpha = .75f), ZPink.copy(alpha = .25f), ZBlue.copy(alpha = .55f))), shape)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Canvas(Modifier.size(34.dp)) { drawHomeIcon(icon, accent) }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = ZMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        ChevronDot()
+    }
+}
+
+@Composable
+private fun ChevronDot() {
+    Box(
+        Modifier.size(26.dp).clip(CircleShape).background(Color(0x22FFFFFF)).border(1.dp, Color(0x55FFFFFF), CircleShape),
+        contentAlignment = Alignment.Center
+    ) { Text("\u203A", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black) }
+}
+
+private fun DrawScope.drawHomeIcon(i: Int, c: Color) {
+    val w = size.width; val h = size.height; val sw = 2.2.dp.toPx()
+    fun cr(r: Float) = androidx.compose.ui.geometry.CornerRadius(r, r)
+    when (i) {
+        0 -> {   // gamepad
+            drawRoundRect(c, Offset(w * .04f, h * .24f), Size(w * .92f, h * .52f), cr(w * .26f), Stroke(sw))
+            drawLine(c, Offset(w * .26f, h * .42f), Offset(w * .26f, h * .6f), sw, StrokeCap.Round)
+            drawLine(c, Offset(w * .17f, h * .51f), Offset(w * .35f, h * .51f), sw, StrokeCap.Round)
+            drawCircle(c, sw * .7f, Offset(w * .68f, h * .44f))
+            drawCircle(c, sw * .7f, Offset(w * .78f, h * .56f))
+        }
+        1 -> rotate(-35f) {   // chain link
+            drawRoundRect(c, Offset(w * .0f, h * .36f), Size(w * .56f, h * .28f), cr(h * .14f), Stroke(sw))
+            drawRoundRect(c, Offset(w * .44f, h * .36f), Size(w * .56f, h * .28f), cr(h * .14f), Stroke(sw))
+        }
+        2 -> {   // lightning bolt
+            val p = Path().apply {
+                moveTo(w * .58f, h * .04f); lineTo(w * .2f, h * .56f); lineTo(w * .46f, h * .56f)
+                lineTo(w * .38f, h * .96f); lineTo(w * .8f, h * .4f); lineTo(w * .54f, h * .4f); close()
+            }
+            drawPath(p, c)
+        }
+        else -> for (k in 0..3) {   // signal bars
+            val x = w * (.12f + k * .22f)
+            drawLine(c, Offset(x, h * .92f), Offset(x, h * (.7f - k * .2f)), 4.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+/** Animated voice-wave bars; only animates while the member is live. */
+@Composable
+private fun LiveWave(color: Color, live: Boolean, modifier: Modifier = Modifier) {
+    val t = if (live) rememberInfiniteTransition(label = "liveWave")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "w").value else 0f
+    val base = floatArrayOf(.35f, .6f, .85f, 1f, .75f, .95f, .6f, .4f, .3f)
+    Canvas(modifier) {
+        val gap = size.width / base.size
+        base.forEachIndexed { i, b ->
+            val k = if (live) .45f + .55f * abs(sin((t + i * .13f) * 6.2832f)) else .3f
+            val hh = size.height * b * k
+            val x = gap * (i + .5f)
+            drawLine(color.copy(alpha = if (live) 1f else .35f), Offset(x, (size.height - hh) / 2f), Offset(x, (size.height + hh) / 2f), 2.5.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+/** Real members of the room the user is in (from the active Firebase/Appwrite backend). */
+@Composable
+private fun LiveRoomsCard(ctx: Context, roomCode: String, onJoin: () -> Unit, onOpenChat: () -> Unit, onOpenFeed: () -> Unit) {
+    var members by remember(roomCode) { mutableStateOf<List<DuoMember>>(emptyList()) }
+    DisposableEffect(roomCode, Bk.rev) {
+        var h: Handle = Handle.NONE
+        var gone = false
+        if (roomCode.isNotBlank()) runCatching {
+            val be = Backend.get(ctx)
+            be.signIn(ctx) { err ->
+                if (err == null && !gone) h = be.observeMembers(roomCode) { members = it }
+            }
+        }
+        onDispose { gone = true; h.close() }
+    }
+    val me = uid()
+    fun isLive(m: DuoMember) = m.status.isNotBlank() && m.status != "offline"
+    val liveCount = members.count { isLive(it) }
+    val shown = (members.filter { isLive(it) } + members.filter { !isLive(it) }).take(3)
+    val label = when (Ids.modeOf(roomCode)) { 2 -> "Open Lobby"; 1 -> "Direct Duo"; else -> "Secret Room" }
+    val waveColors = listOf(ZPink, Cyan, ZGreen)
+
+    Glass(ZViolet) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("\u25C9", color = ZPink, fontSize = 18.sp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Live Duo Rooms & Gaming Feed", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    maxLines = 2, modifier = Modifier.weight(1f).clickable(onClick = onOpenFeed)
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, ZAuroraGradient, RoundedCornerShape(16.dp))
+                        .clickable(onClick = onJoin).padding(horizontal = 12.dp, vertical = 7.dp)
+                ) { Text("Join Now \u00BB", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+            }
+            if (shown.isEmpty()) {
+                Text(
+                    if (roomCode.isBlank()) "No live room yet. Tap Join Now to create or join a duo room." else "Connecting to room\u2026",
+                    color = ZMuted, fontSize = 12.sp
+                )
+            }
+            shown.forEachIndexed { idx, m ->
+                val on = isLive(m)
+                val name = m.nick.ifBlank { m.zid.ifBlank { "Player" } }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0x66070A18))
+                        .clickable(onClick = onOpenChat).padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ZRingAvatar(name, 42.dp, online = on)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (on) "\u25CF LIVE" else "OFFLINE", color = if (on) ZGreen else ZMuted, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            if (m.uid == me) "$name (you)" else name,
+                            color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text("$label \u00B7 $liveCount online", color = ZMuted, fontSize = 11.sp, maxLines = 1)
+                    }
+                    LiveWave(waveColors[idx % waveColors.size], on, Modifier.size(width = 64.dp, height = 28.dp))
+                    Spacer(Modifier.width(8.dp))
+                    ChevronDot()
+                }
             }
         }
     }
@@ -731,8 +830,8 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Feed, Chat, Rooms, Profile, Settings. (Boost dashboard is the lightning icon on the Feed.)
-        listOf(5, 1, 2, 3, 4).forEach { i ->
+        // Home, Chat, Rooms, Profile, Settings. (Feed is reached from the Live Duo Rooms card on Home.)
+        listOf(0, 1, 2, 3, 4).forEach { i ->
             val t = NavTab.entries[i]
             val on = selected == i
             val sc by animateFloatAsState(if (on) 1.15f else 1f, spring(dampingRatio = 0.55f), label = "navScale")
