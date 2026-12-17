@@ -61,20 +61,18 @@ val ZGreen = Color(0xFF49F5B8)
 
 val ZNeonGradient = Brush.linearGradient(listOf(ZOrange, ZPink, ZViolet))
 val ZAuroraGradient = Brush.linearGradient(listOf(ZGold, Cyan, ZBlue, ZViolet))
-val ZGlassGradient = Brush.linearGradient(listOf(Color(0xBB26366D), Color(0x99202A50), Color(0xCC0C1027)))
+val ZGlassGradient = Brush.linearGradient(listOf(Color(0x24FFFFFF), Color(0x14FFFFFF), Color(0x0AFFFFFF)))
 
 /** Soft ambient orange / pink / blue glows behind the whole app. */
 @Composable
 fun ZBackdrop() {
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.size(300.dp).offset(x = (-110).dp, y = (-100).dp)
-            .background(Brush.radialGradient(listOf(Color(0x66FF35B8), Color.Transparent))))
-        Box(Modifier.size(260.dp).align(Alignment.CenterEnd).offset(x = 120.dp, y = (-60).dp)
-            .background(Brush.radialGradient(listOf(Color(0x44FFA52F), Color.Transparent))))
-        Box(Modifier.size(320.dp).align(Alignment.BottomStart).offset(x = (-120).dp, y = 110.dp)
-            .background(Brush.radialGradient(listOf(Color(0x66286BFF), Color.Transparent))))
-        Box(Modifier.size(280.dp).align(Alignment.BottomEnd).offset(x = 110.dp, y = 90.dp)
-            .background(Brush.radialGradient(listOf(Color(0x66743BFF), Color.Transparent))))
+    Box(Modifier.fillMaxSize().background(Color(0xFF090616))) {
+        Box(Modifier.size(380.dp).offset(x = (-150).dp, y = (-150).dp)
+            .background(Brush.radialGradient(listOf(Color(0xAA35196F), Color.Transparent))))
+        Box(Modifier.size(360.dp).align(Alignment.CenterEnd).offset(x = 170.dp, y = (-40).dp)
+            .background(Brush.radialGradient(listOf(Color(0x995A1248), Color.Transparent))))
+        Box(Modifier.size(360.dp).align(Alignment.BottomStart).offset(x = (-170).dp, y = 40.dp)
+            .background(Brush.radialGradient(listOf(Color(0x99083A52), Color.Transparent))))
     }
 }
 
@@ -124,10 +122,9 @@ fun ZBubble(size: Dp, glyph: String = "♛", golden: Boolean = false) {
 fun Glass(glow: Color = Cyan, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Column(Modifier.fillMaxWidth()
-        .shadow(14.dp, shape, ambientColor = glow, spotColor = glow)
         .clip(shape)
         .background(ZGlassGradient)
-        .border(1.dp, Brush.linearGradient(listOf(glow.copy(alpha = 0.75f), ZPink.copy(alpha = 0.25f), ZBlue.copy(alpha = 0.55f))), shape)
+        .border(1.dp, Brush.verticalGradient(listOf(Color(0x55FFFFFF), glow.copy(alpha = 0.18f), Color(0x1FFFFFFF))), shape)
         .padding(16.dp), content = content)
 }
 

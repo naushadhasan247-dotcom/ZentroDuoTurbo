@@ -318,30 +318,41 @@ private fun DmListRow(
     online: Boolean?,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     Row(
         Modifier.fillMaxWidth()
             .clip(shape)
             .background(ZGlassGradient)
-            .border(1.dp, Color(0x33FFFFFF), shape)
+            .border(1.dp, Brush.verticalGradient(listOf(Color(0x55FFFFFF), Color(0x1FFFFFFF))), shape)
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ZRingAvatar(title, size = 48.dp, ringBrush = ringBrush, online = online)
-        Spacer(Modifier.width(12.dp))
+        GlassTile(title, ringBrush, online)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, color = ZMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = ZMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
+        Text(badge, color = ZMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Text("›", color = Color.White, fontSize = 20.sp)
+    }
+}
+
+/** Rounded-square initial tile used by the Chat and Rooms cards. */
+@Composable
+private fun GlassTile(title: String, brush: Brush, online: Boolean?) {
+    Box(Modifier.size(46.dp)) {
         Box(
-            Modifier.clip(RoundedCornerShape(10.dp))
-                .background(ZPink.copy(alpha = 0.18f))
-                .border(1.dp, ZPink.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+            Modifier.matchParentSize().clip(RoundedCornerShape(15.dp)).background(brush, alpha = 0.35f),
+            contentAlignment = Alignment.Center
         ) {
-            Text(badge, color = ZPink, fontSize = 10.sp, fontWeight = FontWeight.Black)
+            Text(title.take(1).uppercase(), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        }
+        if (online == true) {
+            Box(Modifier.align(Alignment.BottomEnd).size(11.dp).clip(RoundedCornerShape(50)).background(ZGreen))
         }
     }
 }
@@ -591,11 +602,16 @@ fun RoomsScreen(
                     }
                 }
                 recents.filter { it.code != activeRoom }.forEach { r ->
+                    val card = RoundedCornerShape(22.dp)
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                            .clip(card)
+                            .background(ZGlassGradient)
+                            .border(1.dp, Color(0x33FFFFFF), card)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ZRingAvatar(r.label, size = 38.dp)
+                        GlassTile(r.label, ZAuroraGradient, null)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(r.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
