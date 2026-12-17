@@ -491,6 +491,47 @@ private fun HomeScreen(
     }
 }
 
+/** Circular gauge used on Home for RAM usage and ping. progress is 0f..1f. */
+@Composable
+private fun TurboMetricRing(
+    label: String,
+    value: String,
+    progress: Float,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val anim by animateFloatAsState(progress.coerceIn(0f, 1f), tween(700), label = "metricRing")
+    Box(modifier.size(120.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize().padding(6.dp)) {
+            val sw = 9.dp.toPx()
+            val arcSize = Size(size.width - sw, size.height - sw)
+            val topLeft = Offset(sw / 2f, sw / 2f)
+            drawArc(
+                color = Color(0x22FFFFFF),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = sw, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = accent,
+                startAngle = -90f,
+                sweepAngle = 360f * anim,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = sw, cap = StrokeCap.Round)
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Black, maxLines = 1)
+            Text(label, color = ZMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
+    }
+}
+
 @Composable
 private fun TurboBoostBar(onClick: () -> Unit) {
     val h = androidx.compose.ui.platform.LocalHapticFeedback.current
