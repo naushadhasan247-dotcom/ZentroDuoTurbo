@@ -194,6 +194,47 @@ fun App(act: ComponentActivity) {
         onDispose { owner.lifecycle.removeObserver(o) }
     }
 
+    // ---- Online presence: shows the green dot to your followers while the app is open ----
+    DisposableEffect(owner) {
+        var uidNow: String? = null
+        var stopPresence: () -> Unit = {}
+        var gone = false
+        fun online() {
+            val u = uidNow ?: return
+            stopPresence()
+            stopPresence = Follow.goOnline(u)
+        }
+        val po = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) online()
+            if (e == Lifecycle.Event.ON_PAUSE) { stopPresence(); stopPresence = {} }
+        }
+        Follow.ensureSignedIn { u ->
+            if (!gone) {
+                uidNow = u
+                if (u != null && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) online()
+            }
+        }
+        owner.lifecycle.addObserver(po)
+        onDispose { gone = true; owner.lifecycle.removeObserver(po); stopPresence() }
+    }
+    // ---- XP: +10 every minute while the app is on screen; also publishes my profile so friends can find me ----
+    LaunchedEffect(owner) {
+        var uidNow: String? = null
+        Follow.ensureSignedIn { u ->
+            uidNow = u
+            if (u != null) {
+                val zid = Ids.myZid(ctx)
+                Follow.register(u, zid, Prefs.str(ctx, "nick").ifBlank { "Duo${zid.takeLast(4)}" })
+            }
+        }
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(60_000L)
+                uidNow?.let { Follow.addXp(it, 10) }
+            }
+        }
+    }
+
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
     val reqs = remember(tick) { buildReqs(ctx, launcher) }
     val okN = reqs.count { it.ok }
@@ -726,6 +767,47 @@ private fun ProfileScreen(ctx: Context) {
     var draftNick by remember { mutableStateOf(nick) }
     val clipboard = ctx.getSystemService(ClipboardManager::class.java)
 
+    // ---- Followers / Following (Firebase). Counts are live; everything is empty if Firebase isn't set up. ----
+    var followers by remember { mutableIntStateOf(0) }
+    var following by remember { mutableIntStateOf(0) }
+    var xp by remember { mutableIntStateOf(0) }
+    val level = Follow.levelOf(xp)
+    val intoLevel = xp % Follow.XP_PER_LEVEL
+    var myUid by remember { mutableStateOf<String?>(null) }
+    var followId by remember { mutableStateOf("") }
+    var listKind by remember { mutableStateOf<String?>(null) }
+    var listItems by remember { mutableStateOf<List<Follow.Person>>(emptyList()) }
+    var listLoading by remember { mutableStateOf(false) }
+    fun openList(kind: String) {
+        listKind = kind
+        listItems = emptyList()
+        listLoading = true
+        val u = myUid
+        if (u == null) {
+            listLoading = false
+        } else {
+            val src = if (kind == "board") "following" else kind
+            Follow.list(src, u) { r ->
+                listItems = if (kind == "board") {
+                    (r + Follow.Person(u, zid, "$nick (you)", xp, true)).sortedByDescending { it.xp }
+                } else r
+                listLoading = false
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        var stop: () -> Unit = {}
+        var gone = false
+        Follow.ensureSignedIn { u ->
+            if (u != null && !gone) {
+                myUid = u
+                stop = Follow.observe(u) { a, b, x -> followers = a; following = b; xp = x }
+            }
+        }
+        onDispose { gone = true; stop() }
+    }
+    LaunchedEffect(myUid, nick) { myUid?.let { Follow.register(it, zid, nick) } }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -768,9 +850,9 @@ private fun ProfileScreen(ctx: Context) {
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    ProfileMetric("12", "Level")
-                    ProfileMetric("0", "Followers")
-                    ProfileMetric("0", "Following")
+                    ProfileMetric("$level", "Level")
+                    ProfileMetric("$followers", "Followers") { openList("followers") }
+                    ProfileMetric("$following", "Following") { openList("following") }
                 }
                 Spacer(Modifier.height(14.dp))
                 Neon("✎  EDIT PROFILE", ZViolet, true, Modifier.fillMaxWidth()) {
@@ -781,19 +863,42 @@ private fun ProfileScreen(ctx: Context) {
         }
 
         Glass(Cyan) {
+            Title("FOLLOW GAMERS", Cyan)
+            Text(
+                "Enter a friend's Gamer ID to follow them. Tap Followers or Following above to see the lists.",
+                color = ZMuted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp)
+            )
+            Field(followId, "Friend's Gamer ID") { followId = it.take(24) }
+            Spacer(Modifier.height(8.dp))
+            Neon("FOLLOW", Cyan, true, Modifier.fillMaxWidth()) {
+                val u = myUid
+                if (u == null) {
+                    Toast.makeText(ctx, "Connecting... try again in a moment", Toast.LENGTH_SHORT).show()
+                } else {
+                    Follow.follow(u, followId) { ok, msg ->
+                        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                        if (ok) followId = ""
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Neon("LEADERBOARD", ZGold, false, Modifier.fillMaxWidth()) { openList("board") }
+        }
+
+        Glass(Cyan) {
             Title("GAMER LEVEL", Cyan)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Level 12 · Rising Player", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text("Keep playing to unlock more badges", color = ZMuted, fontSize = 10.sp)
+                    Text("Level $level · ${Follow.levelTitle(level)}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("Earn 10 XP every minute the app is open. 1,000 XP = 1 level", color = ZMuted, fontSize = 10.sp)
                 }
                 ZBubble(42.dp, "⚡", golden = true)
             }
             Spacer(Modifier.height(9.dp))
             Box(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape).background(Color.White.copy(alpha = .10f))) {
-                Box(Modifier.fillMaxWidth(.68f).fillMaxHeight().clip(CircleShape).background(ZAuroraGradient))
+                Box(Modifier.fillMaxWidth((intoLevel / Follow.XP_PER_LEVEL.toFloat()).coerceIn(0.02f, 1f)).fillMaxHeight().clip(CircleShape).background(ZAuroraGradient))
             }
-            Text("680 / 1,000 XP", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("$intoLevel / ${Follow.XP_PER_LEVEL} XP", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
 
         Glass(ZViolet) {
@@ -848,11 +953,64 @@ private fun ProfileScreen(ctx: Context) {
             dismissButton = { TextButton(onClick = { editOpen = false }) { Text("Cancel", color = ZMuted) } }
         )
     }
+
+    listKind?.let { kind ->
+        AlertDialog(
+            onDismissRequest = { listKind = null },
+            containerColor = ZSurfaceDeep,
+            title = {
+                GradientText(
+                    when (kind) { "followers" -> "FOLLOWERS"; "board" -> "LEADERBOARD"; else -> "FOLLOWING" },
+                    18.sp, ZNeonGradient, 1.sp
+                )
+            },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (listLoading) {
+                        Text("Loading...", color = ZMuted, fontSize = 12.sp)
+                    } else if (listItems.isEmpty()) {
+                        Text(
+                            if (kind == "followers") "No followers yet." else "You are not following anyone yet.",
+                            color = ZMuted, fontSize = 12.sp
+                        )
+                    }
+                    listItems.forEachIndexed { i, p ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(9.dp).clip(CircleShape).background(if (p.online) ZGreen else ZMuted.copy(alpha = 0.4f)))
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    (if (kind == "board") "${i + 1}. " else "") + p.nick.ifBlank { "Player" },
+                                    color = Color.White, fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "Lv ${Follow.levelOf(p.xp)} · ${p.xp} XP" + (if (p.zid.isNotBlank()) " · ${p.zid}" else ""),
+                                    color = Cyan, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (kind == "following") {
+                                TextButton(onClick = {
+                                    val u = myUid
+                                    if (u != null) Follow.unfollow(u, p.uid) { ok -> if (ok) openList("following") }
+                                }) { Text("Unfollow", color = Crimson) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { listKind = null }) { Text("Close", color = Cyan) } }
+        )
+    }
 }
 
 @Composable
-private fun ProfileMetric(value: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun ProfileMetric(value: String, label: String, onClick: (() -> Unit)? = null) {
+    val m = if (onClick != null) Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick) else Modifier
+    Column(m.padding(horizontal = 10.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
         Text(label, color = ZMuted, fontSize = 10.sp)
     }
