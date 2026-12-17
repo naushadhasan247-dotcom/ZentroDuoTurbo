@@ -34,6 +34,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -246,10 +248,47 @@ fun App(act: ComponentActivity) {
     var splash by rememberSaveable { mutableStateOf(!stealthOn(ctx)) }
     val imeUp = WindowInsets.isImeVisible
 
+    // ---- Swipe left/right between tabs, with a slide-in animation ----
+    val slide = remember { Animatable(0f) }
+    var shownTab by remember { mutableIntStateOf(tab) }
+    LaunchedEffect(tab) {
+        val from = NavOrder.indexOf(shownTab)
+        val to = NavOrder.indexOf(tab)
+        shownTab = tab
+        if (from >= 0 && to >= 0 && from != to) {
+            var diff = to - from
+            if (diff > 2) diff -= 5
+            if (diff < -2) diff += 5
+            slide.snapTo(if (diff > 0) 0.35f else -0.35f)
+        }
+        slide.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+    }
+    fun swipe(step: Int) {
+        val pos = NavOrder.indexOf(tab)
+        if (pos < 0 || (tab == 4 && settingsSub != 0)) return
+        val next = NavOrder[(pos + step + 5) % 5]
+        go(next)
+        if (next != 4) settingsSub = 0
+        Lock.unlocked = false
+    }
+
     Box(Modifier.fillMaxSize().background(Obsidian)) {
         ZBackdrop()
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .pointerInput(Unit) {
+                        var total = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { total = 0f },
+                            onDragEnd = { if (abs(total) > 72.dp.toPx()) swipe(if (total < 0f) 1 else -1) }
+                        ) { _, dx -> total += dx }
+                    }
+                    .graphicsLayer {
+                        translationX = slide.value * size.width
+                        alpha = 1f - abs(slide.value)
+                    }
+            ) {
                 when (tab) {
                     0 -> HomeScreen(
                         act = act,
@@ -1033,16 +1072,17 @@ private val NavPalette = listOf(
 /** Order on the wheel: Home, Chat, Rooms, Settings, Profile (values are tab ids). */
 private val NavOrder = listOf(0, 1, 2, 4, 3)
 
-private class Pop(val x: Float, val y: Float, val color: Color, val t0: Long, val seed: Int)
+private class Floaty(val kind: Int, val born: Long, val seed: Int)
+
+private val NavGold = Color(0xFFFFE2A0)
 
 /**
- * Rotating wheel navigation. The tapped tab turns to the centre, grows, gets a spinning dashed ring,
- * and bursts into water drops. Signature is unchanged, so the call site in App() stays the same.
+ * Rotating wheel navigation with a gold rim. The tapped tab turns to the centre and releases a stream of
+ * bubbles, hearts and roses that float up and fade. Signature is unchanged.
  */
 @Composable
 private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val density = LocalDensity.current
     val selPos = NavOrder.indexOf(selected)
     var target by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(selPos) {
@@ -1057,38 +1097,41 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
     val spin by rememberInfiniteTransition(label = "ring").animateFloat(
         0f, 360f, infiniteRepeatable(tween(8000, easing = LinearEasing)), label = "spin"
     )
-    val pops = remember { mutableStateListOf<Pop>() }
+    val floaties = remember { mutableStateListOf<Floaty>() }
     var clock by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(pops.size) {
-        while (pops.isNotEmpty()) {
+    LaunchedEffect(floaties.size) {
+        while (floaties.isNotEmpty()) {
             withFrameNanos { clock = System.nanoTime() / 1_000_000L }
-            pops.removeAll { clock - it.t0 > 900L }
+            floaties.removeAll { clock - it.born > 1400L }
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxWidth().height(136.dp).clipToBounds()) {
+    // Not clipped as a whole, so the floating hearts can rise above the bar.
+    BoxWithConstraints(Modifier.fillMaxWidth().height(136.dp)) {
         val cx = maxWidth.value / 2f
-        val cy = 52f      // dp, centre of the selected icon
-        val rad = 140f    // dp, wheel radius for the icons
+        val cy = 52f
+        val rad = 140f
 
-        // Wheel body
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().clipToBounds()) {
             val r = 170.dp.toPx()
-            val c = Offset(size.width / 2f, 40.dp.toPx() + r)
+            val c = Offset(size.width / 2f, 30.dp.toPx() + r)
             drawCircle(
-                Brush.radialGradient(listOf(Color(0x667A4BFF), Color(0x08FFFFFF)), center = Offset(c.x, c.y - r), radius = r * 1.1f),
+                Brush.radialGradient(
+                    listOf(Color(0xFF4A2178), Color(0xFF1C0C36), Color(0xFF07040D)),
+                    center = Offset(c.x, c.y - r), radius = r
+                ),
                 radius = r, center = c
             )
-            drawCircle(Color(0x29FFFFFF), radius = r, center = c, style = Stroke(1.dp.toPx()))
+            drawCircle(NavGold.copy(alpha = 0.18f), radius = r, center = c, style = Stroke(9.dp.toPx()))
+            drawCircle(NavGold, radius = r, center = c, style = Stroke(2.dp.toPx()))
         }
 
-        // Spinning dashed ring around the selected icon
         Canvas(Modifier.fillMaxSize()) {
             val rc = Offset(size.width / 2f, cy.dp.toPx())
             rotate(spin, rc) {
                 drawCircle(
-                    Color.White.copy(alpha = 0.55f), radius = 38.dp.toPx(), center = rc,
-                    style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)))
+                    NavGold.copy(alpha = 0.8f), radius = 41.dp.toPx(), center = rc,
+                    style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 12f)))
                 )
             }
         }
@@ -1098,57 +1141,101 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
             d = ((d + 2.5f) % 5f + 5f) % 5f - 2.5f
             val a = d * 0.46f
             val close = 1f - abs(d).coerceAtMost(1f)
-            val size = 44f + 16f * close
+            val box = 46f + 16f * close
             val x = cx + rad * sin(a)
             val y = cy + rad * (1f - cos(a)) * 1.15f
-            val (c1, c2) = NavPalette[tabId]
+            val shape = RoundedCornerShape(19.dp)
+            val colors = if (close > 0.5f) listOf(Color(0xFFC0267A), Color(0xFF5A1FB0), Color(0xFF1B0B45))
+            else listOf(Color(0xFF35214F), Color(0xFF0E0819))
             Box(
-                Modifier.offset((x - size / 2f).dp, (y - size / 2f).dp).size(size.dp)
-                    .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(c1.copy(alpha = 0.14f + 0.86f * close), c2.copy(alpha = 0.10f + 0.90f * close))))
-                    .border(1.dp, c1.copy(alpha = 0.55f * (1f - close)), CircleShape)
+                Modifier.offset((x - box / 2f).dp, (y - box / 2f).dp).size(box.dp)
+                    .shadow((6f + 14f * close).dp, shape, ambientColor = NavGold, spotColor = NavGold)
+                    .clip(shape)
+                    .background(Brush.linearGradient(colors))
+                    .border((1f + close).dp, NavGold.copy(alpha = 0.5f + 0.5f * close), shape)
                     .clickable {
                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        val px = with(density) { x.dp.toPx() }
-                        val py = with(density) { y.dp.toPx() }
-                        pops.add(Pop(px, py, c1, System.nanoTime() / 1_000_000L, Random.nextInt()))
+                        val now = System.nanoTime() / 1_000_000L
+                        repeat(26) { floaties.add(Floaty(it % 4, now + it * 35L, Random.nextInt())) }
                         onSelect(tabId)
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(Modifier.size((20f + 6f * close).dp)) { drawNavIcon(tabId, colorLerp(c1, Color.White, close)) }
+                Canvas(Modifier.size((21f + 6f * close).dp)) { drawNavIcon(tabId, Color.White) }
             }
         }
 
-        // Water-drop burst
+        // Floating bubbles, hearts and roses
         Canvas(Modifier.fillMaxSize()) {
-            val now = clock
-            val s = density
-            pops.forEach { pop ->
-                val t = (now - pop.t0).coerceAtLeast(0L) / 1000f
-                val prog = (t / 0.7f).coerceIn(0f, 1f)
-                drawCircle(
-                    pop.color.copy(alpha = 1f - prog), radius = (5f + prog * 38f) * s,
-                    center = Offset(pop.x, pop.y), style = Stroke(2.dp.toPx())
-                )
-                val rnd = Random(pop.seed)
-                repeat(16) {
-                    val ang = -1.5708f + (rnd.nextFloat() - 0.5f) * 2.8f
-                    val v = 130f + rnd.nextFloat() * 230f
-                    val sz = 2f + rnd.nextFloat() * 3.5f
-                    val px = pop.x + cos(ang) * v * t * s
-                    val py = pop.y + (sin(ang) * v * t + 0.5f * 900f * t * t) * s
-                    val al = (1f - t / 0.85f).coerceIn(0f, 1f)
-                    drawCircle(pop.color.copy(alpha = al), radius = sz * s, center = Offset(px, py))
-                    drawCircle(Color.White.copy(alpha = al * 0.8f), radius = sz * s * 0.4f, center = Offset(px - sz * s * 0.25f, py - sz * s * 0.25f))
+            val s = 1.dp.toPx()
+            floaties.forEach { f ->
+                val t = (clock - f.born) / 1000f
+                if (t < 0f || t > 1.3f) return@forEach
+                val rnd = Random(f.seed)
+                val drift = (rnd.nextFloat() - 0.5f) * 90f
+                val speed = 80f + rnd.nextFloat() * 70f
+                val r = (6f + rnd.nextFloat() * 5f) * s
+                val x = size.width / 2f + (drift * t + sin(t * 6f + rnd.nextFloat() * 6f) * 7f) * s
+                val y = (cy - 14f - speed * t) * s
+                val alpha = ((1.3f - t) / 0.45f).coerceIn(0f, 1f)
+                val at = Offset(x, y)
+                when (f.kind) {
+                    1 -> floatHeart(at, r, alpha)
+                    3 -> floatRose(at, r, alpha)
+                    else -> floatBubble(at, r, alpha)
                 }
             }
         }
 
         val centerTab = NavOrder[Math.round(rot).mod(5)]
         Text(
-            NavTab.entries[centerTab].label, color = NavPalette[centerTab].first, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            NavTab.entries[centerTab].label, color = NavGold, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+        )
+    }
+}
+
+private fun DrawScope.floatBubble(c: Offset, r: Float, a: Float) {
+    drawCircle(
+        Brush.radialGradient(
+            0f to Color.White.copy(alpha = 0.25f * a), 0.65f to Color(0x2278D2FF).copy(alpha = 0.10f * a),
+            0.88f to Color(0xFFFFAAEB).copy(alpha = 0.35f * a), 1f to Color.White.copy(alpha = 0.9f * a),
+            center = c, radius = r
+        ),
+        radius = r, center = c
+    )
+    drawCircle(Color.White.copy(alpha = a), radius = r * 0.2f, center = Offset(c.x - r * 0.35f, c.y - r * 0.4f))
+}
+
+private fun DrawScope.floatHeart(c: Offset, r: Float, a: Float) {
+    val heart = Path().apply {
+        moveTo(c.x, c.y + r * 0.85f)
+        cubicTo(c.x - r * 1.6f, c.y - r * 0.15f, c.x - r * 0.75f, c.y - r * 1.35f, c.x, c.y - r * 0.45f)
+        cubicTo(c.x + r * 0.75f, c.y - r * 1.35f, c.x + r * 1.6f, c.y - r * 0.15f, c.x, c.y + r * 0.85f)
+        close()
+    }
+    drawCircle(Color(0xFFFF3D80).copy(alpha = 0.22f * a), radius = r * 1.4f, center = c)
+    drawPath(
+        heart,
+        Brush.radialGradient(
+            listOf(Color(0xFFFFE3EE), Color(0xFFFF5F98), Color(0xFFD9104F)),
+            center = Offset(c.x - r * 0.35f, c.y - r * 0.45f), radius = r * 1.7f
+        ),
+        alpha = a
+    )
+}
+
+private fun DrawScope.floatRose(c: Offset, r: Float, a: Float) {
+    drawCircle(
+        Brush.radialGradient(listOf(Color(0xFFFF6B9D), Color(0xFFB0083F)), center = c, radius = r),
+        radius = r, center = c, alpha = a
+    )
+    for (i in 0 until 5) {
+        val k = r * (0.2f + i * 0.14f)
+        drawArc(
+            Color(0xFFFFC2D5).copy(alpha = a), startAngle = i * 137f, sweepAngle = 160f, useCenter = false,
+            topLeft = Offset(c.x - k, c.y - k), size = Size(k * 2f, k * 2f),
+            style = Stroke(r * 0.1f, cap = StrokeCap.Round)
         )
     }
 }
