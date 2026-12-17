@@ -50,6 +50,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.9"
 
       - name: Build & Sign Release APK
         run: |
@@ -64,4 +66,3 @@ jobs:
         with:
           name: ZentroDuoTurbo-V13-Signed-Release
           path: ZentroDuoTurbo-V13-Signed-Release.apk
-          
