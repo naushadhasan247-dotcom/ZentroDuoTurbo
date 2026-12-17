@@ -149,6 +149,49 @@
           ".validate": "newData.isString()"
         }
       }
+    },
+    "profiles": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && $uid === auth.uid",
+        ".validate": "newData.hasChildren(['zid', 'nick'])",
+        "zid": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "nick": { ".validate": "newData.isString() && newData.val().length <= 20" },
+        "xp": { ".validate": "newData.isNumber() && ((!data.exists() && newData.val() >= 0 && newData.val() <= 100) || (data.exists() && newData.val() >= data.val() && newData.val() <= data.val() + 100))" },
+        "$other": { ".validate": false }
+      }
+    },
+    "presence": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && $uid === auth.uid",
+        ".validate": "newData.val() === true"
+      }
+    },
+    "zidIndex": {
+      "$zid": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() || data.val() === auth.uid)",
+        ".validate": "newData.isString() && newData.val() === auth.uid"
+      }
+    },
+    "following": {
+      "$uid": {
+        ".read": "auth != null",
+        "$target": {
+          ".write": "auth != null && $uid === auth.uid && $target !== auth.uid",
+          ".validate": "newData.val() === true"
+        }
+      }
+    },
+    "followers": {
+      "$target": {
+        ".read": "auth != null",
+        "$follower": {
+          ".write": "auth != null && $follower === auth.uid && $target !== auth.uid",
+          ".validate": "newData.val() === true"
+        }
+      }
     }
   }
 }
