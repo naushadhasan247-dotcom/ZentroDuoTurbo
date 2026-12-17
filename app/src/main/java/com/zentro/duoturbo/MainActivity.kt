@@ -246,7 +246,6 @@ fun App(act: ComponentActivity) {
     val reqs = remember(tick) { buildReqs(ctx, launcher) }
     val okN = reqs.count { it.ok }
     var splash by rememberSaveable { mutableStateOf(!stealthOn(ctx)) }
-    val imeUp = WindowInsets.isImeVisible
 
     // ---- Swipe left/right between tabs, with a slide-in animation ----
     val slide = remember { Animatable(0f) }
@@ -255,13 +254,20 @@ fun App(act: ComponentActivity) {
         val from = NavOrder.indexOf(shownTab)
         val to = NavOrder.indexOf(tab)
         shownTab = tab
-        if (from >= 0 && to >= 0 && from != to) {
-            var diff = to - from
-            if (diff > 2) diff -= 5
-            if (diff < -2) diff += 5
-            slide.snapTo(if (diff > 0) 0.35f else -0.35f)
+        // Tab sits on the right of the wheel -> page slides in from the right; left tab -> from the left.
+        val dir = when {
+            from >= 0 && to >= 0 && from != to -> {
+                var diff = to - from
+                if (diff > 2) diff -= 5
+                if (diff < -2) diff += 5
+                if (diff > 0) 1f else -1f
+            }
+            to < 0 -> 1f      // Feed opens from the right
+            from < 0 -> -1f   // coming back from Feed
+            else -> 0f
         }
-        slide.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+        if (dir != 0f) slide.snapTo(dir)
+        slide.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
     }
     fun swipe(step: Int) {
         val pos = NavOrder.indexOf(tab)
@@ -286,7 +292,8 @@ fun App(act: ComponentActivity) {
                     }
                     .graphicsLayer {
                         translationX = slide.value * size.width
-                        alpha = 1f - abs(slide.value)
+                        translationY = abs(slide.value) * 28.dp.toPx()   // slides in from the side and rises up a little
+                        alpha = 1f - 0.6f * abs(slide.value)
                     }
             ) {
                 when (tab) {
@@ -328,12 +335,14 @@ fun App(act: ComponentActivity) {
                     )
                 }
             }
-            if (!imeUp) {
-                BottomNav(tab) {
-                    go(it)
-                    if (it != 4) settingsSub = 0
-                    Lock.unlocked = false
-                }
+            // Room reserved for the wheel; the wheel itself is drawn as an overlay below so it can never be pushed off screen.
+            Spacer(Modifier.navigationBarsPadding().height(136.dp))
+        }
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            BottomNav(tab) {
+                go(it)
+                if (it != 4) settingsSub = 0
+                Lock.unlocked = false
             }
         }
         if (splash) Splash { splash = false }
@@ -462,7 +471,7 @@ private fun HomeScreen(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 GradientText("ZentroDuo", 19.sp, ZGoldGradient, 1.sp)
-                Text("TURBO  •  PLAY  •  CONNECT", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Text("TURBO  •  PLAY  •  CONNECT  •  NAV4", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             }
             val badgeCol = if (allOk) ZGreen else ZOrange
             Row(
@@ -1107,6 +1116,7 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
     }
 
     // Not clipped as a whole, so the floating hearts can rise above the bar.
+    Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(136.dp)) {
         val cx = maxWidth.value / 2f
         val cy = 52f
@@ -1128,6 +1138,7 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
 
         Canvas(Modifier.fillMaxSize()) {
             val rc = Offset(size.width / 2f, cy.dp.toPx())
+            drawCircle(NavGold.copy(alpha = 0.13f), radius = 52.dp.toPx(), center = rc)   // soft glow behind the selected tab
             rotate(spin, rc) {
                 drawCircle(
                     NavGold.copy(alpha = 0.8f), radius = 41.dp.toPx(), center = rc,
@@ -1192,6 +1203,7 @@ private fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
             NavTab.entries[centerTab].label, color = NavGold, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
         )
+    }
     }
 }
 
